@@ -514,7 +514,7 @@ async function sendMetaCloudMessage(params: {
   reportText: string;
   templateParams: string[];
   mode?: 'AUTO' | 'TEXT' | 'TEMPLATE';
-}): Promise<{ ok: boolean; method: 'TEMPLATE' | 'TEXT'; messageId?: string; error?: string; code?: number }> {
+}): Promise<{ ok: boolean; method: 'TEMPLATE' | 'TEXT'; messageId?: string; note?: string; error?: string; code?: number }> {
   const { config, toPhone, reportText, templateParams, mode = 'AUTO' } = params;
   if (!config.accessToken || !config.phoneNumberId) {
     return {
@@ -542,24 +542,69 @@ async function sendMetaCloudMessage(params: {
   // Prefer approved template if configured (required by Meta outside 24h window)
   const shouldTryTemplate = (mode === 'TEMPLATE' || (mode === 'AUTO' && Boolean(config.templateName)));
   if (shouldTryTemplate && config.templateName) {
-    const tplRes = await postPayload({
+    const isHelloWorld = config.templateName.trim().toLowerCase() === 'hello_world';
+    const primaryLang = isHelloWorld && (!config.templateLanguage || config.templateLanguage === 'en')
+      ? 'en_US'
+      : (config.templateLanguage || 'en');
+
+    const buildTemplateBody = (langCode: string) => ({
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
       to: toPhone,
       type: 'template',
       template: {
         name: config.templateName,
-        language: { code: config.templateLanguage || 'en' },
-        components: [
-          {
-            type: 'body',
-            parameters: templateParams.map(text => ({ type: 'text', text })),
-          },
-        ],
+        language: { code: langCode },
+        ...(isHelloWorld
+          ? {}
+          : {
+              components: [
+                {
+                  type: 'body',
+                  parameters: templateParams.map(text => ({ type: 'text', text })),
+                },
+              ],
+            }),
       },
     });
 
+    let tplRes = await postPayload(buildTemplateBody(primaryLang));
+
+    // Auto-retry between 'en' and 'en_US' if Meta reports translation mismatch (132001)
+    if (!tplRes.ok && tplRes.data?.error?.code === 132001) {
+      const altLang = primaryLang === 'en_US' ? 'en' : 'en_US';
+      tplRes = await postPayload(buildTemplateBody(altLang));
+    }
+
     if (tplRes.ok) {
+      // For hello_world testing, also try sending the formatted sales report text (succeeds if 24h window is open)
+      if (isHelloWorld && mode !== 'TEMPLATE') {
+        const followUpTxt = await postPayload({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: toPhone,
+          type: 'text',
+          text: {
+            preview_url: false,
+            body: reportText,
+          },
+        });
+        if (followUpTxt.ok) {
+          return {
+            ok: true,
+            method: 'TEMPLATE',
+            messageId: followUpTxt.data?.messages?.[0]?.id || tplRes.data?.messages?.[0]?.id,
+            note: 'Delivered hello_world + full formatted sales report!',
+          };
+        }
+        return {
+          ok: true,
+          method: 'TEMPLATE',
+          messageId: tplRes.data?.messages?.[0]?.id,
+          note: 'hello_world delivered! Reply "Hi" to +91 89853 60062 once if you also want the full sales report text delivered today before custom template approval.',
+        };
+      }
+
       return {
         ok: true,
         method: 'TEMPLATE',

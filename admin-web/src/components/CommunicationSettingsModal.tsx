@@ -24,7 +24,7 @@ export const CommunicationSettingsModal: React.FC<CommunicationSettingsModalProp
   const [whatsappPhoneNumberId, setWhatsappPhoneNumberId] = useState('1421718501032910');
   const [whatsappAccessToken, setWhatsappAccessToken] = useState('');
   const [showWaToken, setShowWaToken] = useState(false);
-  const [whatsappTemplateName, setWhatsappTemplateName] = useState('');
+  const [whatsappTemplateName, setWhatsappTemplateName] = useState('hello_world');
   const [whatsappTemplateLanguage, setWhatsappTemplateLanguage] = useState('en');
   const [testTenantId, setTestTenantId] = useState('vasudha-curries');
   const [testPhoneNumber, setTestPhoneNumber] = useState('');
@@ -144,7 +144,9 @@ export const CommunicationSettingsModal: React.FC<CommunicationSettingsModalProp
       } else {
         setWaTestFeedback({
           ok: true,
-          text: `Sent via ${firstResult?.method || 'API'} (${data.periodLabel})! Total ₹${Number(data.metrics?.totalRevenue || 0).toFixed(0)} across ${data.metrics?.totalOrders || 0} orders.`,
+          text: firstResult?.note
+            ? `${firstResult.note} (${data.periodLabel}: ₹${Number(data.metrics?.totalRevenue || 0).toFixed(0)}, ${data.metrics?.totalOrders || 0} orders)`
+            : `Sent via ${firstResult?.method || 'API'} (${data.periodLabel})! Total ₹${Number(data.metrics?.totalRevenue || 0).toFixed(0)} across ${data.metrics?.totalOrders || 0} orders.`,
         });
       }
     } catch (err: any) {
@@ -303,16 +305,19 @@ export const CommunicationSettingsModal: React.FC<CommunicationSettingsModalProp
                 />
               </div>
               <div>
-                <label className="text-[10px] text-slate-400 font-semibold block mb-1">Template (Optional)</label>
+                <label className="text-[10px] text-slate-400 font-semibold block mb-1">Template Name</label>
                 <input
                   type="text"
                   value={whatsappTemplateName}
                   onChange={(e) => setWhatsappTemplateName(e.target.value)}
-                  placeholder="zentiq_daily_sales_report"
+                  placeholder="hello_world or zentiq_daily_sales_report"
                   className="w-full bg-slate-900 border border-slate-800 text-[11px] text-white p-2 rounded-xl focus:outline-none focus:border-emerald-500 font-mono"
                 />
               </div>
             </div>
+            <p className="text-[10px] text-slate-500">
+              Use <span className="font-mono text-emerald-300">hello_world</span> while your template is in review, then switch to <span className="font-mono text-emerald-300">zentiq_daily_sales_report</span> once approved.
+            </p>
 
             <div>
               <label className="text-[10px] text-slate-400 font-semibold block mb-1">
@@ -399,7 +404,7 @@ export const CommunicationSettingsModal: React.FC<CommunicationSettingsModalProp
                 'Saving...'
               ) : (
                 <>
-                  <Save size={14} /> Save Communication Email
+                  <Save size={14} /> Save Settings
                 </>
               )}
             </button>
