@@ -36,7 +36,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.scheduledWhatsAppReports = exports.sendEmail = exports.aggregatorWebhook = void 0;
+exports.sendWhatsAppTestReport = exports.scheduledWhatsAppReports = exports.sendEmail = exports.aggregatorWebhook = void 0;
 const functions = __importStar(require("firebase-functions"));
 const admin = __importStar(require("firebase-admin"));
 const express_1 = __importDefault(require("express"));
@@ -311,6 +311,10 @@ exports.sendEmail = functions.https.onRequest((req, res) => {
         handleSendEmail(req, res);
     });
 });
+// ============================================================================
+// AUTOMATED 12:00 AM WHATSAPP SALES REPORTS (META CLOUD API + DAILY CRON)
+// ============================================================================
+const DEFAULT_WA_PHONE_NUMBER_ID = '1421718501032910';
 function cleanPhoneNumber(phone) {
     if (!phone)
         return '';
@@ -321,16 +325,36 @@ function cleanPhoneNumber(phone) {
         cleaned = '91' + cleaned;
     return cleaned;
 }
+function sanitizeTemplateParam(val) {
+    return String(val || '-')
+        .replace(/[\r\n\t]+/g, ' ')
+        .replace(/\s{4,}/g, '   ')
+        .trim()
+        .slice(0, 900) || '-';
+}
+function getISTParts(utcDate = new Date()) {
+    const istMs = utcDate.getTime() + (5.5 * 60 * 60 * 1000);
+    const d = new Date(istMs);
+    return {
+        year: d.getUTCFullYear(),
+        month: d.getUTCMonth(),
+        day: d.getUTCDate(),
+        hours: d.getUTCHours(),
+        minutes: d.getUTCMinutes(),
+    };
+}
+function istBoundaryToUtcMs(year, month, day, endOfDay) {
+    const utcMidnight = Date.UTC(year, month, day, endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0, endOfDay ? 999 : 0);
+    return utcMidnight - (5.5 * 60 * 60 * 1000);
+}
 function buildWhatsAppReportText(options) {
-    const { tenantName, periodLabel, frequency, summary } = options;
-    const now = new Date();
-    const timestamp = `${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}/${now.getFullYear()} 00:00 AM`;
+    const { tenantName, branchLabel, periodLabel, frequency, generatedAtLabel, summary } = options;
     const badge = frequency === 'MONTHLY' ? '🗓️ MONTHLY AUDIT' : '☀️ DAILY SALES';
-    let msg = `📊 *ZENTIQ POS - AUTOMATED SALES REPORT*\n`;
-    msg += `🏷️ *Type:* ${badge} (Auto 12:00 AM Schedule)\n`;
-    msg += `🏪 *Store:* ${tenantName}\n`;
+    let msg = `📊 *ZENTIQ POS - SALES REPORT*\n`;
+    msg += `🏷️ *Type:* ${badge}\n`;
+    msg += `🏪 *Store:* ${tenantName} (${branchLabel})\n`;
     msg += `📅 *Period:* ${periodLabel}\n`;
-    msg += `⏰ *Generated:* ${timestamp}\n`;
+    msg += `⏰ *Generated:* ${generatedAtLabel}\n`;
     msg += `━━━━━━━━━━━━━━━━━━━━━\n\n`;
     msg += `💰 *Total Sales:* ₹${summary.totalRevenue.toFixed(2)}\n`;
     msg += `🧾 *Completed Orders:* ${summary.totalOrders}\n`;
@@ -342,8 +366,17 @@ function buildWhatsAppReportText(options) {
         msg += `• 📱 *UPI:* ₹${summary.upiTotal.toFixed(2)} (${summary.upiCount} parts)\n`;
     if (summary.cardTotal > 0)
         msg += `• 💳 *Card:* ₹${summary.cardTotal.toFixed(2)} (${summary.cardCount} parts)\n`;
-    if (summary.cashTotal === 0 && summary.upiTotal === 0 && summary.cardTotal === 0) {
-        msg += `• No recorded collections\n`;
+    if (summary.otherTotal > 0)
+        msg += `• 🔄 *Other:* ₹${summary.otherTotal.toFixed(2)} (${summary.otherCount} parts)\n`;
+    if (summary.cashTotal === 0 && summary.upiTotal === 0 && summary.cardTotal === 0 && summary.otherTotal === 0) {
+        msg += `• None recorded\n`;
+    }
+    msg += `\n`;
+    msg += `🍽️ *Order Distribution:*\n`;
+    msg += `• 🪑 Dine-In: ${summary.dineInCount} orders\n`;
+    msg += `• 🛍️ Takeaway / Pickup: ${summary.takeawayCount} orders\n`;
+    if (summary.onlineCount > 0) {
+        msg += `• 🛵 Online (Zomato / Swiggy): ${summary.onlineCount} orders\n`;
     }
     msg += `\n`;
     if (summary.topItems.length > 0) {
@@ -354,211 +387,486 @@ function buildWhatsAppReportText(options) {
         msg += `\n`;
     }
     msg += `━━━━━━━━━━━━━━━━━━━━━\n`;
-    msg += `✨ _Automated via Zentiq POS Server (12:00 AM Auto-Report)_`;
+    msg += `✨ _Generated automatically via Zentiq POS_`;
     return msg;
+}
+function buildTemplateParameters(options) {
+    const { tenantName, branchLabel, periodLabel, frequency, generatedAtLabel, summary } = options;
+    const badge = frequency === 'MONTHLY' ? '🗓️ MONTHLY AUDIT' : '☀️ DAILY SALES';
+    const tenderParts = [];
+    if (summary.cashTotal > 0)
+        tenderParts.push(`Cash ₹${summary.cashTotal.toFixed(2)} (${summary.cashCount})`);
+    if (summary.upiTotal > 0)
+        tenderParts.push(`UPI ₹${summary.upiTotal.toFixed(2)} (${summary.upiCount})`);
+    if (summary.cardTotal > 0)
+        tenderParts.push(`Card ₹${summary.cardTotal.toFixed(2)} (${summary.cardCount})`);
+    if (summary.otherTotal > 0)
+        tenderParts.push(`Other ₹${summary.otherTotal.toFixed(2)} (${summary.otherCount})`);
+    const tenderSummary = tenderParts.length > 0 ? tenderParts.join(' | ') : 'None recorded';
+    const distParts = [`Dine-In: ${summary.dineInCount}`, `Takeaway/Pickup: ${summary.takeawayCount}`];
+    if (summary.onlineCount > 0)
+        distParts.push(`Online: ${summary.onlineCount}`);
+    const distSummary = distParts.join(' | ');
+    const topItemsSummary = summary.topItems.length > 0
+        ? summary.topItems.map((it, idx) => `${idx + 1}. ${it.name} (${it.qty} - ₹${it.revenue.toFixed(0)})`).join(', ')
+        : 'No item sales recorded';
+    return [
+        sanitizeTemplateParam(badge),
+        sanitizeTemplateParam(`${tenantName} (${branchLabel})`),
+        sanitizeTemplateParam(periodLabel),
+        sanitizeTemplateParam(generatedAtLabel),
+        sanitizeTemplateParam(summary.totalRevenue.toFixed(2)),
+        sanitizeTemplateParam(String(summary.totalOrders)),
+        sanitizeTemplateParam(summary.avgOrderValue.toFixed(2)),
+        sanitizeTemplateParam(tenderSummary),
+        sanitizeTemplateParam(distSummary),
+        sanitizeTemplateParam(topItemsSummary),
+    ];
+}
+async function getWhatsAppCloudConfig(overrides) {
+    const sysSnap = await db.collection('system').doc('settings').get();
+    const sysData = sysSnap.exists ? sysSnap.data() : {};
+    return {
+        phoneNumberId: String(overrides?.phoneNumberId ||
+            process.env.WHATSAPP_PHONE_NUMBER_ID ||
+            sysData?.whatsappPhoneNumberId ||
+            DEFAULT_WA_PHONE_NUMBER_ID).trim(),
+        accessToken: String(overrides?.accessToken ||
+            process.env.WHATSAPP_ACCESS_TOKEN ||
+            sysData?.whatsappAccessToken ||
+            '').trim(),
+        templateName: String(overrides?.templateName !== undefined
+            ? overrides.templateName
+            : (process.env.WHATSAPP_TEMPLATE_NAME || sysData?.whatsappTemplateName || '')).trim(),
+        templateLanguage: String(overrides?.templateLanguage ||
+            process.env.WHATSAPP_TEMPLATE_LANGUAGE ||
+            sysData?.whatsappTemplateLanguage ||
+            'en').trim(),
+    };
+}
+async function sendMetaCloudMessage(params) {
+    const { config, toPhone, reportText, templateParams, mode = 'AUTO' } = params;
+    if (!config.accessToken || !config.phoneNumberId) {
+        return {
+            ok: false,
+            method: 'TEXT',
+            error: 'Missing Meta WhatsApp Access Token or Phone Number ID in system/settings.',
+        };
+    }
+    const endpoint = `https://graph.facebook.com/v21.0/${config.phoneNumberId}/messages`;
+    const postPayload = async (body) => {
+        const resp = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${config.accessToken}`,
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(body),
+        });
+        const data = await resp.json().catch(() => ({}));
+        return { ok: resp.ok, status: resp.status, data };
+    };
+    // Prefer approved template if configured (required by Meta outside 24h window)
+    const shouldTryTemplate = (mode === 'TEMPLATE' || (mode === 'AUTO' && Boolean(config.templateName)));
+    if (shouldTryTemplate && config.templateName) {
+        const tplRes = await postPayload({
+            messaging_product: 'whatsapp',
+            recipient_type: 'individual',
+            to: toPhone,
+            type: 'template',
+            template: {
+                name: config.templateName,
+                language: { code: config.templateLanguage || 'en' },
+                components: [
+                    {
+                        type: 'body',
+                        parameters: templateParams.map(text => ({ type: 'text', text })),
+                    },
+                ],
+            },
+        });
+        if (tplRes.ok) {
+            return {
+                ok: true,
+                method: 'TEMPLATE',
+                messageId: tplRes.data?.messages?.[0]?.id,
+            };
+        }
+        const errCode = tplRes.data?.error?.code;
+        // If mode is explicitly TEMPLATE or error isn't missing-template, surface it; in AUTO fallback to text if inside 24h window
+        if (mode === 'TEMPLATE' || (errCode !== 132001 && errCode !== 132000 && errCode !== 132012)) {
+            return {
+                ok: false,
+                method: 'TEMPLATE',
+                code: errCode,
+                error: tplRes.data?.error?.message || `Meta Template API error (${tplRes.status})`,
+            };
+        }
+    }
+    // Send exact full formatted text message (works immediately whenever customer replied "Hi" within 24h)
+    const txtRes = await postPayload({
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: toPhone,
+        type: 'text',
+        text: {
+            preview_url: false,
+            body: reportText,
+        },
+    });
+    if (txtRes.ok) {
+        return {
+            ok: true,
+            method: 'TEXT',
+            messageId: txtRes.data?.messages?.[0]?.id,
+        };
+    }
+    return {
+        ok: false,
+        method: 'TEXT',
+        code: txtRes.data?.error?.code,
+        error: txtRes.data?.error?.message || `Meta Text API error (${txtRes.status})`,
+    };
+}
+async function computeTenantSalesReport(options) {
+    const { tenantId, tenantData, brandData, period } = options;
+    const ist = getISTParts(new Date());
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    let startMs = 0;
+    let endMs = 0;
+    let periodLabel = '';
+    let frequency = 'DAILY';
+    if (period === 'MONTHLY') {
+        frequency = 'MONTHLY';
+        const prevMonthDate = new Date(Date.UTC(ist.year, ist.month - 1, 1));
+        const py = prevMonthDate.getUTCFullYear();
+        const pm = prevMonthDate.getUTCMonth();
+        const lastDay = new Date(Date.UTC(ist.year, ist.month, 0)).getUTCDate();
+        startMs = istBoundaryToUtcMs(py, pm, 1, false);
+        endMs = istBoundaryToUtcMs(py, pm, lastDay, true);
+        periodLabel = `Month of ${monthNames[pm]} ${py}`;
+    }
+    else if (period === 'TODAY') {
+        startMs = istBoundaryToUtcMs(ist.year, ist.month, ist.day, false);
+        endMs = istBoundaryToUtcMs(ist.year, ist.month, ist.day, true);
+        const dd = String(ist.day).padStart(2, '0');
+        const mm = String(ist.month + 1).padStart(2, '0');
+        periodLabel = `Today (${dd}/${mm}/${ist.year})`;
+    }
+    else {
+        const yDate = new Date(Date.UTC(ist.year, ist.month, ist.day - 1));
+        const yy = yDate.getUTCFullYear();
+        const ym = yDate.getUTCMonth();
+        const yd = yDate.getUTCDate();
+        startMs = istBoundaryToUtcMs(yy, ym, yd, false);
+        endMs = istBoundaryToUtcMs(yy, ym, yd, true);
+        const dd = String(yd).padStart(2, '0');
+        const mm = String(ym + 1).padStart(2, '0');
+        periodLabel = `Yesterday (${dd}/${mm}/${yy})`;
+    }
+    const generatedAtLabel = `${String(ist.day).padStart(2, '0')}/${String(ist.month + 1).padStart(2, '0')}/${ist.year} ${String(ist.hours).padStart(2, '0')}:${String(ist.minutes).padStart(2, '0')}`;
+    const businessName = brandData?.displayName || brandData?.businessName || tenantData.displayName || tenantData.businessName || tenantId;
+    const locsSnap = await db.collection('tenants').doc(tenantId).collection('locations').get();
+    const branchLabel = locsSnap.size === 1
+        ? (locsSnap.docs[0].data()?.name || 'Main Branch')
+        : locsSnap.size > 1
+            ? `${locsSnap.size} Branches`
+            : 'Main Branch';
+    const allOrders = [];
+    for (const locDoc of locsSnap.docs) {
+        const ordersSnap = await db
+            .collection('tenants')
+            .doc(tenantId)
+            .collection('locations')
+            .doc(locDoc.id)
+            .collection('orders')
+            .where('createdAt', '>=', new Date(startMs))
+            .where('createdAt', '<=', new Date(endMs))
+            .get();
+        ordersSnap.forEach(oDoc => {
+            const o = oDoc.data();
+            if (String(o.status || '').toUpperCase() === 'CANCELLED')
+                return;
+            allOrders.push(o);
+        });
+    }
+    const totalOrders = allOrders.length;
+    const totalRevenue = allOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+    const avgOrderValue = totalOrders > 0 ? totalRevenue / totalOrders : 0;
+    let cashTotal = 0, cashCount = 0;
+    let upiTotal = 0, upiCount = 0;
+    let cardTotal = 0, cardCount = 0;
+    let otherTotal = 0, otherCount = 0;
+    allOrders.forEach(o => {
+        if (o.payments && Array.isArray(o.payments) && o.payments.length > 0) {
+            o.payments.forEach((p) => {
+                const m = String(p.method || '').toUpperCase();
+                const amt = Number(p.amount) || 0;
+                if (m.includes('CASH')) {
+                    cashTotal += amt;
+                    cashCount++;
+                }
+                else if (m.includes('UPI')) {
+                    upiTotal += amt;
+                    upiCount++;
+                }
+                else if (m.includes('CARD')) {
+                    cardTotal += amt;
+                    cardCount++;
+                }
+                else {
+                    otherTotal += amt;
+                    otherCount++;
+                }
+            });
+        }
+        else {
+            const m = String(o.paymentMethod || 'CASH').toUpperCase();
+            const amt = Number(o.totalAmount) || 0;
+            if (m.includes('CASH')) {
+                cashTotal += amt;
+                cashCount++;
+            }
+            else if (m.includes('UPI')) {
+                upiTotal += amt;
+                upiCount++;
+            }
+            else if (m.includes('CARD')) {
+                cardTotal += amt;
+                cardCount++;
+            }
+            else {
+                otherTotal += amt;
+                otherCount++;
+            }
+        }
+    });
+    const dineInCount = allOrders.filter(o => o.tableNo && o.orderType !== 'PICKUP' && o.orderType !== 'TAKEAWAY' && o.orderType !== 'COUNTER' && !String(o.orderType || '').includes('ONLINE')).length;
+    const takeawayCount = allOrders.filter(o => o.orderType === 'TAKEAWAY' || o.orderType === 'PICKUP' || o.orderType === 'COUNTER' || (!o.tableNo && !String(o.orderType || '').includes('ONLINE'))).length;
+    const onlineCount = allOrders.filter(o => o.orderType === 'ONLINE_ZOMATO' || o.orderType === 'ONLINE_SWIGGY').length;
+    const itemMap = new Map();
+    allOrders.forEach(o => {
+        if (o.items && Array.isArray(o.items)) {
+            o.items.forEach((it) => {
+                const rawName = String(it.itemName || it.name || 'Item').trim();
+                const name = it.variantName ? `${rawName} (${it.variantName})` : rawName;
+                const qty = Number(it.qty) || 1;
+                const price = Number(it.price) || 0;
+                const curr = itemMap.get(name) || { qty: 0, revenue: 0 };
+                itemMap.set(name, { qty: curr.qty + qty, revenue: curr.revenue + (price * qty) });
+            });
+        }
+    });
+    const topItems = Array.from(itemMap.entries())
+        .sort((a, b) => b[1].qty - a[1].qty)
+        .slice(0, 5)
+        .map(([name, d]) => ({ name, qty: d.qty, revenue: d.revenue }));
+    const summary = {
+        totalRevenue,
+        totalOrders,
+        avgOrderValue,
+        cashTotal,
+        cashCount,
+        upiTotal,
+        upiCount,
+        cardTotal,
+        cardCount,
+        otherTotal,
+        otherCount,
+        dineInCount,
+        takeawayCount,
+        onlineCount,
+        topItems,
+    };
+    const reportPayload = {
+        tenantName: businessName,
+        branchLabel,
+        periodLabel,
+        frequency,
+        generatedAtLabel,
+        summary,
+    };
+    return {
+        businessName,
+        periodLabel,
+        frequency,
+        summary,
+        reportText: buildWhatsAppReportText(reportPayload),
+        templateParams: buildTemplateParameters(reportPayload),
+    };
 }
 exports.scheduledWhatsAppReports = functions.pubsub
     .schedule('0 0 * * *')
     .timeZone('Asia/Kolkata')
-    .onRun(async (context) => {
+    .onRun(async () => {
     console.log('⏰ Starting 12:00 AM Automated WhatsApp Sales Report run (Asia/Kolkata)...');
-    const now = new Date();
-    const isFirstDayOfMonth = now.getDate() === 1;
-    // Yesterday Date Range for DAILY reports
-    const yesterdayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 0, 0, 0, 0);
-    const yesterdayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 23, 59, 59, 999);
-    const yesterdayDateStr = `${yesterdayStart.getDate().toString().padStart(2, '0')}/${(yesterdayStart.getMonth() + 1).toString().padStart(2, '0')}/${yesterdayStart.getFullYear()}`;
-    // Last Month Date Range for MONTHLY reports
-    const prevMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
-    const prevMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
-    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const prevMonthName = `${monthNames[prevMonthStart.getMonth()]} ${prevMonthStart.getFullYear()}`;
+    const ist = getISTParts(new Date());
+    const isFirstDayOfMonth = ist.day === 1;
     try {
+        const waConfig = await getWhatsAppCloudConfig();
         const tenantsSnap = await db.collection('tenants').where('status', '==', 'ACTIVE').get();
         console.log(`Found ${tenantsSnap.size} active tenants.`);
         for (const tenantDoc of tenantsSnap.docs) {
             const tenantId = tenantDoc.id;
             const tenantData = tenantDoc.data();
-            // 1. Check Branding & Feature config
             const brandSnap = await db.collection('tenants').doc(tenantId).collection('branding').doc('config').get();
             const brandData = brandSnap.exists ? brandSnap.data() : {};
             const featSnap = await db.collection('tenants').doc(tenantId).collection('features').doc('config').get();
             const featData = featSnap.exists ? featSnap.data() : {};
             const isEnabled = brandData?.whatsappReportsEnabled === true || featData?.whatsappReportsEnabled === true;
-            if (!isEnabled) {
+            if (!isEnabled)
                 continue;
-            }
             const frequency = (brandData?.whatsappReportFrequency || featData?.whatsappReportFrequency || 'DAILY') === 'MONTHLY'
                 ? 'MONTHLY'
                 : 'DAILY';
-            // If MONTHLY schedule, only run on 1st day of month
-            if (frequency === 'MONTHLY' && !isFirstDayOfMonth) {
+            if (frequency === 'MONTHLY' && !isFirstDayOfMonth)
                 continue;
-            }
-            const businessName = brandData?.displayName || brandData?.businessName || tenantData.displayName || tenantData.businessName || 'Restaurant';
-            // Determine targets & date boundaries
-            const periodLabel = frequency === 'MONTHLY' ? `Month of ${prevMonthName}` : `Yesterday (${yesterdayDateStr})`;
-            const startDate = frequency === 'MONTHLY' ? prevMonthStart : yesterdayStart;
-            const endDate = frequency === 'MONTHLY' ? prevMonthEnd : yesterdayEnd;
-            // 2. Aggregate orders across branches
-            const locsSnap = await db.collection('tenants').doc(tenantId).collection('locations').get();
-            const allOrders = [];
-            for (const locDoc of locsSnap.docs) {
-                const ordersSnap = await db
-                    .collection('tenants')
-                    .doc(tenantId)
-                    .collection('locations')
-                    .doc(locDoc.id)
-                    .collection('orders')
-                    .where('status', 'in', ['COMPLETED', 'PAID', 'SERVED', 'RUNNING'])
-                    .get();
-                ordersSnap.forEach(oDoc => {
-                    const o = oDoc.data();
-                    let oTime = null;
-                    if (o.createdAt?.toMillis)
-                        oTime = o.createdAt.toMillis();
-                    else if (o.createdAt instanceof Date)
-                        oTime = o.createdAt.getTime();
-                    else if (typeof o.createdAt === 'string')
-                        oTime = new Date(o.createdAt).getTime();
-                    if (oTime && oTime >= startDate.getTime() && oTime <= endDate.getTime()) {
-                        allOrders.push(o);
-                    }
-                });
-            }
-            // 3. Compute Metrics
-            const totalOrders = allOrders.length;
-            const totalRevenue = allOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
-            const avgOrderValue = totalOrders > 0 ? totalRevenue / totalOrders : 0;
-            let cashTotal = 0;
-            let cashCount = 0;
-            let upiTotal = 0;
-            let upiCount = 0;
-            let cardTotal = 0;
-            let cardCount = 0;
-            allOrders.forEach(o => {
-                if (o.payments && Array.isArray(o.payments) && o.payments.length > 0) {
-                    o.payments.forEach((p) => {
-                        const m = String(p.method || '').toUpperCase();
-                        const amt = Number(p.amount) || 0;
-                        if (m.includes('CASH')) {
-                            cashTotal += amt;
-                            cashCount++;
-                        }
-                        else if (m.includes('UPI')) {
-                            upiTotal += amt;
-                            upiCount++;
-                        }
-                        else if (m.includes('CARD')) {
-                            cardTotal += amt;
-                            cardCount++;
-                        }
-                    });
-                }
-                else {
-                    const m = String(o.paymentMethod || 'CASH').toUpperCase();
-                    const amt = Number(o.totalAmount) || 0;
-                    if (m.includes('CASH')) {
-                        cashTotal += amt;
-                        cashCount++;
-                    }
-                    else if (m.includes('UPI')) {
-                        upiTotal += amt;
-                        upiCount++;
-                    }
-                    else if (m.includes('CARD')) {
-                        cardTotal += amt;
-                        cardCount++;
-                    }
-                }
+            const computed = await computeTenantSalesReport({
+                tenantId,
+                tenantData,
+                brandData,
+                period: frequency === 'MONTHLY' ? 'MONTHLY' : 'YESTERDAY',
             });
-            // Top items
-            const itemMap = new Map();
-            allOrders.forEach(o => {
-                if (o.items && Array.isArray(o.items)) {
-                    o.items.forEach((it) => {
-                        const name = String(it.itemName || it.name || 'Item').trim();
-                        const qty = Number(it.qty) || 1;
-                        const price = Number(it.price) || 0;
-                        const curr = itemMap.get(name) || { qty: 0, revenue: 0 };
-                        itemMap.set(name, { qty: curr.qty + qty, revenue: curr.revenue + (price * qty) });
-                    });
-                }
-            });
-            const topItems = Array.from(itemMap.entries())
-                .sort((a, b) => b[1].qty - a[1].qty)
-                .slice(0, 5)
-                .map(([name, d]) => ({ name, qty: d.qty, revenue: d.revenue }));
-            // 4. Build Report Text
-            const reportText = buildWhatsAppReportText({
-                tenantName: businessName,
-                periodLabel,
-                frequency,
-                summary: {
-                    totalRevenue,
-                    totalOrders,
-                    avgOrderValue,
-                    cashTotal,
-                    cashCount,
-                    upiTotal,
-                    upiCount,
-                    cardTotal,
-                    cardCount,
-                    topItems,
-                },
-            });
-            // 5. Parse recipient phone numbers (comma-separated support)
             const rawPhones = brandData?.whatsappReportsPhone || featData?.whatsappReportsPhone || tenantData.adminUsername || tenantData.phone || '';
             const recipientList = rawPhones
-                .split(/[,;]/)
+                .split(/[,;\n]/)
                 .map((p) => cleanPhoneNumber(p.trim()))
                 .filter((p) => p.length >= 10);
+            const deliveryResults = [];
+            for (const phone of recipientList) {
+                const res = await sendMetaCloudMessage({
+                    config: waConfig,
+                    toPhone: phone,
+                    reportText: computed.reportText,
+                    templateParams: computed.templateParams,
+                    mode: 'AUTO',
+                });
+                deliveryResults.push({
+                    phone,
+                    ok: res.ok,
+                    method: res.method,
+                    ...(res.messageId ? { messageId: res.messageId } : {}),
+                    ...(res.error ? { error: res.error } : {}),
+                });
+            }
+            const anySent = deliveryResults.some(r => r.ok);
             const dispatchId = `dispatch-${frequency.toLowerCase()}-${Date.now()}`;
             const dispatchRecord = {
                 id: dispatchId,
                 tenantId,
                 frequency,
-                periodLabel,
-                reportText,
+                periodLabel: computed.periodLabel,
+                reportText: computed.reportText,
                 recipientPhones: recipientList,
-                senderPhone: cleanPhoneNumber(brandData?.whatsappSenderPhone || tenantData.whatsappSenderPhone || ''),
+                senderPhone: cleanPhoneNumber(brandData?.whatsappSenderPhone || tenantData.whatsappSenderPhone || '918985360062'),
+                deliveryResults,
                 metrics: {
-                    totalRevenue,
-                    totalOrders,
-                    avgOrderValue,
+                    totalRevenue: computed.summary.totalRevenue,
+                    totalOrders: computed.summary.totalOrders,
+                    avgOrderValue: computed.summary.avgOrderValue,
                 },
                 scheduledAt: '12:00 AM',
-                status: 'PROCESSED',
+                status: recipientList.length === 0 ? 'NO_RECIPIENT' : anySent ? 'SENT' : 'FAILED',
                 createdAt: admin.firestore.FieldValue.serverTimestamp(),
             };
-            // 6. Save in tenant dispatches
-            await db
-                .collection('tenants')
-                .doc(tenantId)
-                .collection('whatsapp_dispatches')
-                .doc(dispatchId)
-                .set(dispatchRecord);
-            // 7. Store in POS notifications
-            await db
-                .collection('tenants')
-                .doc(tenantId)
-                .collection('notifications')
-                .doc(dispatchId)
-                .set({
-                title: `🌙 12:00 AM WhatsApp ${frequency === 'MONTHLY' ? 'Monthly' : 'Daily'} Report Generated`,
-                message: `Sales summary for ${periodLabel}: ₹${totalRevenue.toFixed(0)} (${totalOrders} orders) scheduled for ${recipientList.length} recipients.`,
+            await db.collection('tenants').doc(tenantId).collection('whatsapp_dispatches').doc(dispatchId).set(dispatchRecord);
+            await db.collection('tenants').doc(tenantId).collection('notifications').doc(dispatchId).set({
+                title: `🌙 12:00 AM WhatsApp ${frequency === 'MONTHLY' ? 'Monthly' : 'Daily'} Report ${anySent ? 'Sent' : 'Logged'}`,
+                message: `Sales summary for ${computed.periodLabel}: ₹${computed.summary.totalRevenue.toFixed(0)} (${computed.summary.totalOrders} orders) -> ${deliveryResults.filter(r => r.ok).length}/${recipientList.length} sent.`,
                 type: 'WHATSAPP_REPORT',
                 data: dispatchRecord,
                 createdAt: admin.firestore.FieldValue.serverTimestamp(),
             });
-            console.log(`✅ Dispatched 12:00 AM WhatsApp ${frequency} report for tenant "${businessName}" (${recipientList.length} numbers).`);
+            console.log(`✅ 12:00 AM WhatsApp report for "${computed.businessName}": ${deliveryResults.filter(r => r.ok).length}/${recipientList.length} sent.`);
         }
-        console.log('🏁 12:00 AM Automated WhatsApp Sales Report run completed successfully.');
+        console.log('🏁 12:00 AM Automated WhatsApp Sales Report run completed.');
         return null;
     }
     catch (err) {
         console.error('Error during scheduled WhatsApp report dispatch:', err);
         return null;
     }
+});
+/**
+ * On-demand HTTPS endpoint to test sending Today's / Yesterday's Sales Report via Meta WhatsApp Cloud API.
+ */
+const handleSendWhatsAppTestReport = async (req, res) => {
+    try {
+        const { tenantId, phoneNumber, period = 'TODAY', mode = 'AUTO', phoneNumberId, accessToken, templateName, templateLanguage, } = req.body || {};
+        if (!tenantId) {
+            return res.status(400).json({ error: 'Missing tenantId' });
+        }
+        const tenantSnap = await db.collection('tenants').doc(String(tenantId).trim()).get();
+        if (!tenantSnap.exists) {
+            return res.status(404).json({ error: `Tenant "${tenantId}" not found` });
+        }
+        const tenantData = tenantSnap.data() || {};
+        const brandSnap = await db.collection('tenants').doc(tenantSnap.id).collection('branding').doc('config').get();
+        const brandData = brandSnap.exists ? brandSnap.data() : {};
+        const featSnap = await db.collection('tenants').doc(tenantSnap.id).collection('features').doc('config').get();
+        const featData = featSnap.exists ? featSnap.data() : {};
+        const rawPhones = String(phoneNumber ||
+            brandData?.whatsappReportsPhone ||
+            featData?.whatsappReportsPhone ||
+            tenantData.phone ||
+            '');
+        const recipients = rawPhones
+            .split(/[,;\n]/)
+            .map(p => cleanPhoneNumber(p.trim()))
+            .filter(p => p.length >= 10);
+        if (recipients.length === 0) {
+            return res.status(400).json({ error: 'No valid WhatsApp recipient phone number provided or configured on tenant.' });
+        }
+        const waConfig = await getWhatsAppCloudConfig({
+            ...(phoneNumberId ? { phoneNumberId: String(phoneNumberId) } : {}),
+            ...(accessToken ? { accessToken: String(accessToken) } : {}),
+            ...(templateName !== undefined ? { templateName: String(templateName) } : {}),
+            ...(templateLanguage ? { templateLanguage: String(templateLanguage) } : {}),
+        });
+        const computed = await computeTenantSalesReport({
+            tenantId: tenantSnap.id,
+            tenantData,
+            brandData,
+            period: period === 'YESTERDAY' ? 'YESTERDAY' : period === 'MONTHLY' ? 'MONTHLY' : 'TODAY',
+        });
+        const results = [];
+        for (const toPhone of recipients) {
+            const sendRes = await sendMetaCloudMessage({
+                config: waConfig,
+                toPhone,
+                reportText: computed.reportText,
+                templateParams: computed.templateParams,
+                mode: mode === 'TEXT' || mode === 'TEMPLATE' ? mode : 'AUTO',
+            });
+            results.push({ phone: toPhone, ...sendRes });
+        }
+        const anySent = results.some(r => r.ok);
+        return res.status(anySent ? 200 : 400).json({
+            success: anySent,
+            tenantId: tenantSnap.id,
+            businessName: computed.businessName,
+            periodLabel: computed.periodLabel,
+            metrics: {
+                totalRevenue: computed.summary.totalRevenue,
+                totalOrders: computed.summary.totalOrders,
+            },
+            results,
+            reportText: computed.reportText,
+        });
+    }
+    catch (err) {
+        console.error('sendWhatsAppTestReport error:', err);
+        return res.status(500).json({ error: err.message || 'Internal server error' });
+    }
+};
+app.all(['/whatsapp/test-report', '/api/whatsapp/test-report'], handleSendWhatsAppTestReport);
+exports.sendWhatsAppTestReport = functions.https.onRequest((req, res) => {
+    (0, cors_1.default)({ origin: true })(req, res, () => {
+        if (req.method === 'OPTIONS') {
+            res.status(204).send('');
+            return;
+        }
+        handleSendWhatsAppTestReport(req, res);
+    });
 });
 //# sourceMappingURL=index.js.map
