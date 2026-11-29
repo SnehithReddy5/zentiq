@@ -391,8 +391,7 @@ function buildWhatsAppReportText(options) {
     return msg;
 }
 function buildTemplateParameters(options) {
-    const { tenantName, branchLabel, periodLabel, frequency, generatedAtLabel, summary } = options;
-    const badge = frequency === 'MONTHLY' ? '🗓️ MONTHLY AUDIT' : '☀️ DAILY SALES';
+    const { tenantName, branchLabel, periodLabel, summary } = options;
     const tenderParts = [];
     if (summary.cashTotal > 0)
         tenderParts.push(`Cash ₹${summary.cashTotal.toFixed(2)} (${summary.cashCount})`);
@@ -403,23 +402,22 @@ function buildTemplateParameters(options) {
     if (summary.otherTotal > 0)
         tenderParts.push(`Other ₹${summary.otherTotal.toFixed(2)} (${summary.otherCount})`);
     const tenderSummary = tenderParts.length > 0 ? tenderParts.join(' | ') : 'None recorded';
-    const distParts = [`Dine-In: ${summary.dineInCount}`, `Takeaway/Pickup: ${summary.takeawayCount}`];
+    const distParts = [`Dine-In: ${summary.dineInCount}`, `Takeaway: ${summary.takeawayCount}`];
     if (summary.onlineCount > 0)
         distParts.push(`Online: ${summary.onlineCount}`);
-    const distSummary = distParts.join(' | ');
+    const ordersWithDist = `${summary.totalOrders} (${distParts.join(', ')})`;
     const topItemsSummary = summary.topItems.length > 0
         ? summary.topItems.map((it, idx) => `${idx + 1}. ${it.name} (${it.qty} - ₹${it.revenue.toFixed(0)})`).join(', ')
         : 'No item sales recorded';
+    // Exact 7 placeholders matching Meta template `zentiq_daily_sales_report`:
+    // {{1}} Store, {{2}} Period, {{3}} Total Sales, {{4}} Orders, {{5}} Avg Order, {{6}} Payments, {{7}} Top Items
     return [
-        sanitizeTemplateParam(badge),
         sanitizeTemplateParam(`${tenantName} (${branchLabel})`),
         sanitizeTemplateParam(periodLabel),
-        sanitizeTemplateParam(generatedAtLabel),
         sanitizeTemplateParam(summary.totalRevenue.toFixed(2)),
-        sanitizeTemplateParam(String(summary.totalOrders)),
+        sanitizeTemplateParam(ordersWithDist),
         sanitizeTemplateParam(summary.avgOrderValue.toFixed(2)),
         sanitizeTemplateParam(tenderSummary),
-        sanitizeTemplateParam(distSummary),
         sanitizeTemplateParam(topItemsSummary),
     ];
 }

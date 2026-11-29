@@ -24,7 +24,7 @@ export const CommunicationSettingsModal: React.FC<CommunicationSettingsModalProp
   const [whatsappPhoneNumberId, setWhatsappPhoneNumberId] = useState('1421718501032910');
   const [whatsappAccessToken, setWhatsappAccessToken] = useState('');
   const [showWaToken, setShowWaToken] = useState(false);
-  const [whatsappTemplateName, setWhatsappTemplateName] = useState('hello_world');
+  const [whatsappTemplateName, setWhatsappTemplateName] = useState('');
   const [whatsappTemplateLanguage, setWhatsappTemplateLanguage] = useState('en');
   const [testTenantId, setTestTenantId] = useState('vasudha-curries');
   const [testPhoneNumber, setTestPhoneNumber] = useState('');
@@ -322,7 +322,7 @@ export const CommunicationSettingsModal: React.FC<CommunicationSettingsModalProp
               </div>
             </div>
             <p className="text-[10px] text-slate-500">
-              Use <span className="font-mono text-emerald-300">hello_world</span> while your template is in review, then switch to <span className="font-mono text-emerald-300">zentiq_daily_sales_report</span> once approved.
+              Leave blank to test within 24h after sending &quot;Hi&quot; to +91 89853 60062, then set <span className="font-mono text-emerald-300">zentiq_daily_sales_report</span> once approved.
             </p>
 
             <div>
