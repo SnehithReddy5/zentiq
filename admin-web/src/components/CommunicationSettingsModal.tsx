@@ -28,6 +28,7 @@ export const CommunicationSettingsModal: React.FC<CommunicationSettingsModalProp
   const [whatsappTemplateLanguage, setWhatsappTemplateLanguage] = useState('en');
   const [testTenantId, setTestTenantId] = useState('vasudha-curries');
   const [testPhoneNumber, setTestPhoneNumber] = useState('');
+  const [showWaTester, setShowWaTester] = useState(false);
   const [tenantOptions, setTenantOptions] = useState<Array<{ id: string; name: string }>>([]);
   const [isSendingWaTest, setIsSendingWaTest] = useState(false);
   const [waTestFeedback, setWaTestFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -107,8 +108,13 @@ export const CommunicationSettingsModal: React.FC<CommunicationSettingsModalProp
   };
 
   const handleTestWhatsAppToday = async () => {
-    if (!testTenantId.trim() || !testPhoneNumber.trim()) {
-      setWaTestFeedback({ ok: false, text: 'Enter both a Client/Tenant and your WhatsApp Phone Number.' });
+    const cleanedTest = testPhoneNumber.replace(/\D/g, '');
+    if (!testTenantId.trim() || cleanedTest.length < 10) {
+      setWaTestFeedback({ ok: false, text: 'Enter your personal receiving WhatsApp number (e.g. 919876543210).' });
+      return;
+    }
+    if (cleanedTest.endsWith('8985360062')) {
+      setWaTestFeedback({ ok: false, text: '918985360062 is Zentiq\'s sender number. Enter YOUR personal WhatsApp number to receive the test.' });
       return;
     }
     if (!whatsappAccessToken.trim() || !whatsappPhoneNumberId.trim()) {
@@ -341,43 +347,54 @@ export const CommunicationSettingsModal: React.FC<CommunicationSettingsModalProp
               </div>
             </div>
 
-            {/* Instant Today Report Tester */}
+            {/* Collapsible Admin Connection Tester (Optional) */}
             <div className="pt-2 border-t border-emerald-500/20 space-y-2">
-              <div className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">
-                Test Today&apos;s Live Sales Report Now
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={testTenantId}
-                  onChange={(e) => setTestTenantId(e.target.value)}
-                  className="bg-slate-900 border border-slate-800 text-[11px] text-white p-2 rounded-xl focus:outline-none focus:border-emerald-500"
-                >
-                  {tenantOptions.map(t => (
-                    <option key={t.id} value={t.id}>{t.name}</option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={testPhoneNumber}
-                  onChange={(e) => setTestPhoneNumber(e.target.value)}
-                  placeholder="Test phone e.g. 919876543210"
-                  className="bg-slate-900 border border-slate-800 text-[11px] text-white p-2 rounded-xl focus:outline-none focus:border-emerald-500 font-mono"
-                />
-              </div>
-
               <button
                 type="button"
-                disabled={isSendingWaTest}
-                onClick={handleTestWhatsAppToday}
-                className="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold py-2 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                onClick={() => setShowWaTester(v => !v)}
+                className="w-full flex items-center justify-between text-[10px] font-bold text-slate-300 hover:text-white cursor-pointer"
               >
-                <Send size={13} />
-                {isSendingWaTest ? 'Sending Live Report...' : "Send Today's Sales Report via WhatsApp"}
+                <span>Optional: Admin Connection Test (clients set their own numbers in POS)</span>
+                <span className="text-emerald-400">{showWaTester ? 'Hide ▲' : 'Test ▼'}</span>
               </button>
 
-              {waTestFeedback && (
-                <div className={`text-[11px] p-2 rounded-xl border ${waTestFeedback.ok ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' : 'bg-rose-500/15 border-rose-500/30 text-rose-300'}`}>
-                  {waTestFeedback.text}
+              {showWaTester && (
+                <div className="space-y-2 pt-1">
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={testTenantId}
+                      onChange={(e) => setTestTenantId(e.target.value)}
+                      className="bg-slate-900 border border-slate-800 text-[11px] text-white p-2 rounded-xl focus:outline-none focus:border-emerald-500"
+                      title="Pick any store to preview its sales numbers in the test"
+                    >
+                      {tenantOptions.map(t => (
+                        <option key={t.id} value={t.id}>{t.name}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={testPhoneNumber}
+                      onChange={(e) => setTestPhoneNumber(e.target.value)}
+                      placeholder="YOUR personal phone (91...)"
+                      className="bg-slate-900 border border-slate-800 text-[11px] text-white p-2 rounded-xl focus:outline-none focus:border-emerald-500 font-mono"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isSendingWaTest}
+                    onClick={handleTestWhatsAppToday}
+                    className="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold py-2 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Send size={13} />
+                    {isSendingWaTest ? 'Sending Test...' : 'Send Test to My WhatsApp'}
+                  </button>
+
+                  {waTestFeedback && (
+                    <div className={`text-[11px] p-2 rounded-xl border ${waTestFeedback.ok ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' : 'bg-rose-500/15 border-rose-500/30 text-rose-300'}`}>
+                      {waTestFeedback.text}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

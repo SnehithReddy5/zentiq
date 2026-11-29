@@ -23,7 +23,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: functions/package-lock.json
 
@@ -38,4 +38,4 @@ jobs:
       - name: Deploy Cloud Functions to Firebase
         env:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
-        run: npx firebase-tools deploy --only functions --project zentiq-b5d40 --token "$FIREBASE_TOKEN"
+        run: npx firebase-tools deploy --only functions --project zentiq-b5d40 --force --token "$FIREBASE_TOKEN"
