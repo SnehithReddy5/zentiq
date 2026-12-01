@@ -300,6 +300,12 @@ export const BusinessProfileScreen = () => {
       if (isSpecificBranch) {
         // Save to branch-specific location config
         await DBServices.updateLocationFeatures(tenant.id, selectedLocId, featuresPayload);
+        // Sync tenant-wide WhatsApp report settings so features/config never stays stale when a branch is active
+        await DBServices.updateTenantFeatures(tenant.id, {
+          whatsappReportsEnabled,
+          whatsappReportsPhone: whatsappReportsPhone.trim(),
+          whatsappReportFrequency,
+        });
         // If this is currently active location, update store's effective features
         if (selectedLocId === activeLocationId) {
           setFeatures(featuresPayload);

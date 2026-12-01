@@ -126,6 +126,8 @@ export const useLiveOrderNotifications = (onPrintBill?: (order: any) => void) =>
           sentQty: Number(it.sentQty ?? 0),
           variantId: it.variantId || null,
           variantName: it.variantName || null,
+          selectedOptions: it.selectedOptions || undefined,
+          customizationKey: it.customizationKey || undefined,
           note: it.note || '',
         }));
         useCartStore.getState().syncRunningOrderItems(tableNum, formatted);

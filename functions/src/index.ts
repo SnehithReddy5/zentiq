@@ -46,7 +46,7 @@ function parseEmailContent(recipientEmail: string, subject: string, bodyText: st
   // 1. Order ID
   let orderId = '';
   const idMatch = bodyText.match(/(?:Order\s*#?|Order\s*ID:?\s*|ID:?\s*)([A-Z0-9-]{4,15})/i) ||
-                  subject.match(/(?:Order\s*#?|Order\s*ID:?\s*)([A-Z0-9-]{4,15})/i);
+    subject.match(/(?:Order\s*#?|Order\s*ID:?\s*)([A-Z0-9-]{4,15})/i);
   if (idMatch && idMatch[1]) {
     orderId = idMatch[1].trim();
   } else {
@@ -126,7 +126,7 @@ function parseEmailContent(recipientEmail: string, subject: string, bodyText: st
 app.post('/email-order', async (req: express.Request, res: express.Response) => {
   try {
     const payload = req.body || {};
-    
+
     // Support multiple inbound email parser formats (CloudMailin, SendGrid, Mailgun)
     const recipient = payload.to || (payload.envelope && payload.envelope.to) || payload.recipient || '';
     const subject = payload.subject || (payload.headers && payload.headers.Subject) || '';
@@ -175,7 +175,7 @@ app.post('/email-order', async (req: express.Request, res: express.Response) => 
       if (!locSnap.empty) {
         matchedLocationId = locSnap.docs[0].id;
       }
-    } catch (_) {}
+    } catch (_) { }
 
     // Handle cancellation
     if (parsedOrder.isCancellation) {
@@ -437,50 +437,7 @@ function buildWhatsAppReportText(options: {
   return msg;
 }
 
-function buildFullTemplateParameters(options: {
-  tenantName: string;
-  branchLabel: string;
-  periodLabel: string;
-  frequency: 'DAILY' | 'MONTHLY';
-  generatedAtLabel: string;
-  summary: WhatsAppDispatchSummary;
-}): string[] {
-  const { tenantName, branchLabel, periodLabel, frequency, generatedAtLabel, summary } = options;
-  const badge = frequency === 'MONTHLY' ? '🗓️ MONTHLY AUDIT' : '☀️ DAILY SALES';
-  const cardOtherTotal = summary.cardTotal + summary.otherTotal;
-  const cardOtherCount = summary.cardCount + summary.otherCount;
-
-  const formatTopItem = (idx: number) => {
-    const it = summary.topItems[idx];
-    return it ? `*${it.name}* - ${it.qty} sold (₹${it.revenue.toFixed(0)})` : '-';
-  };
-
-  return [
-    sanitizeTemplateParam(badge),
-    sanitizeTemplateParam(`${tenantName} (${branchLabel})`),
-    sanitizeTemplateParam(periodLabel),
-    sanitizeTemplateParam(generatedAtLabel),
-    sanitizeTemplateParam(summary.totalRevenue.toFixed(2)),
-    sanitizeTemplateParam(String(summary.totalOrders)),
-    sanitizeTemplateParam(summary.avgOrderValue.toFixed(2)),
-    sanitizeTemplateParam(`${summary.cashTotal.toFixed(2)} (${summary.cashCount} parts)`),
-    sanitizeTemplateParam(`${summary.upiTotal.toFixed(2)} (${summary.upiCount} parts)`),
-    sanitizeTemplateParam(`${cardOtherTotal.toFixed(2)} (${cardOtherCount} parts)`),
-    sanitizeTemplateParam(String(summary.dineInCount)),
-    sanitizeTemplateParam(
-      summary.onlineCount > 0
-        ? `${summary.takeawayCount} (Online: ${summary.onlineCount})`
-        : String(summary.takeawayCount)
-    ),
-    sanitizeTemplateParam(formatTopItem(0)),
-    sanitizeTemplateParam(formatTopItem(1)),
-    sanitizeTemplateParam(formatTopItem(2)),
-    sanitizeTemplateParam(formatTopItem(3)),
-    sanitizeTemplateParam(formatTopItem(4)),
-  ];
-}
-
-function buildCompactTemplateParameters(options: {
+function buildTemplateParameters(options: {
   tenantName: string;
   branchLabel: string;
   periodLabel: string;
@@ -505,7 +462,7 @@ function buildCompactTemplateParameters(options: {
     ? summary.topItems.map((it, idx) => `${idx + 1}. ${it.name} (${it.qty} - ₹${it.revenue.toFixed(0)})`).join(', ')
     : 'No item sales recorded';
 
-  // Fallback 7 placeholders for compact template:
+  // Exact 7 placeholders matching Meta template `zentiq_daily_sales_report`:
   // {{1}} Store, {{2}} Period, {{3}} Total Sales, {{4}} Orders, {{5}} Avg Order, {{6}} Payments, {{7}} Top Items
   return [
     sanitizeTemplateParam(`${tenantName} (${branchLabel})`),
@@ -554,10 +511,9 @@ async function sendMetaCloudMessage(params: {
   toPhone: string;
   reportText: string;
   templateParams: string[];
-  compactTemplateParams?: string[];
   mode?: 'AUTO' | 'TEXT' | 'TEMPLATE';
 }): Promise<{ ok: boolean; method: 'TEMPLATE' | 'TEXT'; messageId?: string; note?: string; error?: string; code?: number }> {
-  const { config, toPhone, reportText, templateParams, compactTemplateParams, mode = 'AUTO' } = params;
+  const { config, toPhone, reportText, templateParams, mode = 'AUTO' } = params;
   if (!config.accessToken || !config.phoneNumberId) {
     return {
       ok: false,
@@ -589,7 +545,7 @@ async function sendMetaCloudMessage(params: {
       ? 'en_US'
       : (config.templateLanguage || 'en');
 
-    const buildTemplateBody = (langCode: string, paramValues: string[]) => ({
+    const buildTemplateBody = (langCode: string) => ({
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
       to: toPhone,
@@ -600,28 +556,22 @@ async function sendMetaCloudMessage(params: {
         ...(isHelloWorld
           ? {}
           : {
-              components: [
-                {
-                  type: 'body',
-                  parameters: paramValues.map(text => ({ type: 'text', text })),
-                },
-              ],
-            }),
+            components: [
+              {
+                type: 'body',
+                parameters: templateParams.map(text => ({ type: 'text', text })),
+              },
+            ],
+          }),
       },
     });
 
-    let activeLang = primaryLang;
-    let tplRes = await postPayload(buildTemplateBody(activeLang, templateParams));
+    let tplRes = await postPayload(buildTemplateBody(primaryLang));
 
     // Auto-retry between 'en' and 'en_US' if Meta reports translation mismatch (132001)
     if (!tplRes.ok && tplRes.data?.error?.code === 132001) {
-      activeLang = primaryLang === 'en_US' ? 'en' : 'en_US';
-      tplRes = await postPayload(buildTemplateBody(activeLang, templateParams));
-    }
-
-    // Auto-retry with compact 7-param payload if Meta reports param count mismatch (132000)
-    if (!tplRes.ok && !isHelloWorld && tplRes.data?.error?.code === 132000 && compactTemplateParams && compactTemplateParams.length > 0) {
-      tplRes = await postPayload(buildTemplateBody(activeLang, compactTemplateParams));
+      const altLang = primaryLang === 'en_US' ? 'en' : 'en_US';
+      tplRes = await postPayload(buildTemplateBody(altLang));
     }
 
     if (tplRes.ok) {
@@ -862,8 +812,7 @@ async function computeTenantSalesReport(options: {
     frequency,
     summary,
     reportText: buildWhatsAppReportText(reportPayload),
-    templateParams: buildFullTemplateParameters(reportPayload),
-    compactTemplateParams: buildCompactTemplateParameters(reportPayload),
+    templateParams: buildTemplateParameters(reportPayload),
   };
 }
 
@@ -889,7 +838,10 @@ export const scheduledWhatsAppReports = functions.pubsub
         const featSnap = await db.collection('tenants').doc(tenantId).collection('features').doc('config').get();
         const featData = featSnap.exists ? featSnap.data() : {};
 
-        const isEnabled = brandData?.whatsappReportsEnabled === true || featData?.whatsappReportsEnabled === true;
+        // Honor explicit branding toggle saved by client POS or Admin before falling back to features/config
+        const isEnabled = brandData?.whatsappReportsEnabled !== undefined
+          ? brandData.whatsappReportsEnabled === true
+          : featData?.whatsappReportsEnabled === true;
         if (!isEnabled) continue;
 
         const frequency: 'DAILY' | 'MONTHLY' =
@@ -919,7 +871,6 @@ export const scheduledWhatsAppReports = functions.pubsub
             toPhone: phone,
             reportText: computed.reportText,
             templateParams: computed.templateParams,
-            compactTemplateParams: computed.compactTemplateParams,
             mode: 'AUTO',
           });
           deliveryResults.push({
@@ -1041,7 +992,6 @@ const handleSendWhatsAppTestReport = async (req: express.Request, res: express.R
         toPhone,
         reportText: computed.reportText,
         templateParams: computed.templateParams,
-        compactTemplateParams: computed.compactTemplateParams,
         mode: mode === 'TEXT' || mode === 'TEMPLATE' ? mode : 'AUTO',
       });
       results.push({ phone: toPhone, ...sendRes });

@@ -50,19 +50,22 @@ export const CartScreen = () => {
   const cartItems = useMemo(() => consolidateCartItems(carts[tableNo] || []), [carts, tableNo]);
 
   const handleIncrement = (item: any) => {
-    updateQuantity(tableNo, item.itemId, item.qty + 1, item.variantName);
+    setPrintedBillNo(null);
+    updateQuantity(tableNo, item.itemId, item.qty + 1, item.variantId || item.variantName, item.customizationKey);
   };
 
   const handleDecrement = (item: any) => {
+    setPrintedBillNo(null);
     if (item.qty > 1) {
-      updateQuantity(tableNo, item.itemId, item.qty - 1, item.variantName);
+      updateQuantity(tableNo, item.itemId, item.qty - 1, item.variantId || item.variantName, item.customizationKey);
     } else {
-      removeItem(tableNo, item.itemId, item.variantName);
+      removeItem(tableNo, item.itemId, item.variantId || item.variantName, item.customizationKey);
     }
   };
 
   const handleRemoveItem = (item: any) => {
-    removeItem(tableNo, item.itemId, item.variantName);
+    setPrintedBillNo(null);
+    removeItem(tableNo, item.itemId, item.variantId || item.variantName, item.customizationKey);
   };
 
   // Keep CartScreen continuously synchronized with live running orders (including customer QR self-orders)
@@ -89,6 +92,8 @@ export const CartScreen = () => {
               sentQty: Number(it.sentQty ?? 0),
               variantId: it.variantId || null,
               variantName: it.variantName || null,
+              selectedOptions: it.selectedOptions || undefined,
+              customizationKey: it.customizationKey || undefined,
               note: it.note || '',
             };
           });
@@ -328,9 +333,128 @@ export const CartScreen = () => {
     await executeSettlement(finalPayments, shouldPrint);
   };
 
+  const isCounterOrPickup = tableNo === 0 || orderType === 'COUNTER' || orderType === 'PICKUP';
+
   // Backwards compatible alias
   const handleSettleAndPrint = async () => {
     await handleSaveAndSettle(true);
+  };
+
+  const renderCheckoutActions = (isSplitMode: boolean) => {
+    const isDisabled = isSettling || isPrintingBillOnly || cartItems.length === 0 || (isSplitMode && remaining > 0);
+    const hasPendingSplit = isSplitMode && remaining > 0;
+
+    if (isCounterOrPickup) {
+      return (
+        <View className="flex-row">
+          {isBillerOrAbove ? (
+            <TouchableOpacity
+              onPress={handleSettleAndPrint}
+              disabled={isDisabled}
+              className={`flex-1 py-3.5 sm:py-4 px-4 rounded-2xl items-center justify-center flex-row shadow-lg ${
+                !hasPendingSplit && cartItems.length > 0
+                  ? 'bg-emerald-600 shadow-emerald-600/30 active:opacity-90'
+                  : isDark ? 'bg-slate-800 opacity-60' : 'bg-slate-200 opacity-60'
+              }`}
+            >
+              {isSettling ? (
+                <ActivityIndicator size="small" color="white" />
+              ) : (
+                <View className="flex-row items-center">
+                  <Printer size={17} color="white" />
+                  <Text
+                    className="text-white font-black text-xs sm:text-sm ml-2"
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
+                    {hasPendingSplit
+                      ? `Pending ₹${remaining.toFixed(2)}`
+                      : `Print & Save (₹${cartTotal.toFixed(2)})`}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          ) : (
+            <View className={`flex-1 py-3 px-3 rounded-2xl border items-center justify-center ${
+              isDark ? 'bg-amber-950/30 border-amber-500/40' : 'bg-amber-50 border-amber-300'
+            }`}>
+              <Text className={`font-bold text-xs text-center ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
+                Biller / Manager settles bill
+              </Text>
+            </View>
+          )}
+        </View>
+      );
+    }
+
+    return (
+      <View className="flex-col sm:flex-row gap-2.5 sm:gap-3">
+        {/* Button 1: Print Bill Only (Dispatches thermal print; leaves table running for dine-in) */}
+        <TouchableOpacity
+          onPress={handlePrintBillOnly}
+          disabled={isPrintingBillOnly || isSettling || cartItems.length === 0}
+          className={`flex-1 py-3.5 sm:py-4 px-3 rounded-2xl items-center justify-center flex-row border ${cartItems.length > 0
+            ? isDark ? 'bg-slate-800 border-indigo-500/50 active:bg-slate-700' : 'bg-indigo-50 border-indigo-300 active:bg-indigo-100'
+            : isDark ? 'bg-slate-850 border-slate-800 opacity-50' : 'bg-slate-100 border-slate-200 opacity-50'
+            }`}
+        >
+          {isPrintingBillOnly ? (
+            <ActivityIndicator size="small" color="#6366F1" />
+          ) : (
+            <View className="flex-row items-center">
+              <Printer size={16} color={isDark ? '#A5B4FC' : '#4F46E5'} />
+              <Text
+                className={`font-black text-xs sm:text-sm ml-2 ${isDark ? 'text-indigo-200' : 'text-indigo-700'}`}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
+                {isSingleKotMode ? 'Print Token' : 'Print Bill'}
+              </Text>
+            </View>
+          )}
+        </TouchableOpacity>
+
+        {/* Button 2: Settle & Save Bill (Restricted to Biller and above; Waiter sees handoff notice) */}
+        {isBillerOrAbove ? (
+          <TouchableOpacity
+            onPress={() => handleSaveAndSettle(false)}
+            disabled={isDisabled}
+            className={`flex-1 sm:flex-[1.3] py-3.5 sm:py-4 px-3 rounded-2xl items-center justify-center flex-row shadow-lg ${
+              !hasPendingSplit && cartItems.length > 0
+                ? 'bg-emerald-600 shadow-emerald-600/30 active:opacity-90'
+                : isDark ? 'bg-slate-800 opacity-60' : 'bg-slate-200 opacity-60'
+            }`}
+          >
+            {isSettling ? (
+              <ActivityIndicator size="small" color="white" />
+            ) : (
+              <View className="flex-row items-center">
+                <CheckCircle2 size={16} color="white" />
+                <Text
+                  className="text-white font-black text-xs sm:text-sm ml-2"
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
+                  {hasPendingSplit
+                    ? `Pending ₹${remaining.toFixed(2)}`
+                    : isSplitMode
+                      ? 'Settle & Save'
+                      : `Settle & Save (₹${cartTotal.toFixed(2)})`}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        ) : (
+          <View className={`flex-1 sm:flex-[1.3] py-3 px-3 rounded-2xl border items-center justify-center ${
+            isDark ? 'bg-amber-950/30 border-amber-500/40' : 'bg-amber-50 border-amber-300'
+          }`}>
+            <Text className={`font-bold text-xs text-center ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
+              Biller / Manager settles bill
+            </Text>
+          </View>
+        )}
+      </View>
+    );
   };
 
   const executeSettlement = async (
@@ -826,68 +950,8 @@ export const CartScreen = () => {
                         <Text className="text-emerald-500 font-black text-lg">₹{cartTotal.toFixed(2)}</Text>
                       </View>
 
-                      {/* CTA Action Buttons - Responsive Mobile Stacking (Same Settle & Print in Pick Up and Dine In) */}
-                      <View className="flex-col sm:flex-row gap-2.5 sm:gap-3">
-                        {/* Button 1: Print Bill Only (Dispatches thermal print; leaves table running for dine-in) */}
-                        <TouchableOpacity
-                          onPress={handlePrintBillOnly}
-                          disabled={isPrintingBillOnly || isSettling || cartItems.length === 0}
-                          className={`flex-1 py-3.5 sm:py-4 px-3 rounded-2xl items-center justify-center flex-row border ${cartItems.length > 0
-                            ? isDark ? 'bg-slate-800 border-indigo-500/50 active:bg-slate-700' : 'bg-indigo-50 border-indigo-300 active:bg-indigo-100'
-                            : isDark ? 'bg-slate-850 border-slate-800 opacity-50' : 'bg-slate-100 border-slate-200 opacity-50'
-                            }`}
-                        >
-                          {isPrintingBillOnly ? (
-                            <ActivityIndicator size="small" color="#6366F1" />
-                          ) : (
-                            <View className="flex-row items-center">
-                              <Printer size={16} color={isDark ? '#A5B4FC' : '#4F46E5'} />
-                              <Text
-                                className={`font-black text-xs sm:text-sm ml-2 ${isDark ? 'text-indigo-200' : 'text-indigo-700'}`}
-                                numberOfLines={1}
-                                ellipsizeMode="tail"
-                              >
-                                {isSingleKotMode ? 'Print Token' : 'Print Bill'}
-                              </Text>
-                            </View>
-                          )}
-                        </TouchableOpacity>
-
-                        {/* Button 2: Settle & Save Bill (Restricted to Biller and above; Waiter sees handoff notice) */}
-                        {isBillerOrAbove ? (
-                          <TouchableOpacity
-                            onPress={() => handleSaveAndSettle(false)}
-                            disabled={isSettling || isPrintingBillOnly || cartItems.length === 0}
-                            className={`flex-1 sm:flex-[1.3] py-3.5 sm:py-4 px-3 rounded-2xl items-center justify-center flex-row shadow-lg ${cartItems.length > 0
-                              ? 'bg-emerald-600 shadow-emerald-600/30 active:opacity-90'
-                              : isDark ? 'bg-slate-800 opacity-60' : 'bg-slate-200 opacity-60'
-                              }`}
-                          >
-                            {isSettling ? (
-                              <ActivityIndicator size="small" color="white" />
-                            ) : (
-                              <View className="flex-row items-center">
-                                <CheckCircle2 size={16} color="white" />
-                                <Text
-                                  className="text-white font-black text-xs sm:text-sm ml-2"
-                                  numberOfLines={1}
-                                  ellipsizeMode="tail"
-                                >
-                                  Settle & Save (₹{cartTotal.toFixed(2)})
-                                </Text>
-                              </View>
-                            )}
-                          </TouchableOpacity>
-                        ) : (
-                          <View className={`flex-1 sm:flex-[1.3] py-3 px-3 rounded-2xl border items-center justify-center ${
-                            isDark ? 'bg-amber-950/30 border-amber-500/40' : 'bg-amber-50 border-amber-300'
-                          }`}>
-                            <Text className={`font-bold text-xs text-center ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
-                              Biller / Manager settles bill
-                            </Text>
-                          </View>
-                        )}
-                      </View>
+                      {/* CTA Action Buttons */}
+                      {renderCheckoutActions(false)}
                     </View>
                   ) : (
                     /* MODE B: SPLIT PAYMENT (MULTI-TENDER LEDGER) */
@@ -1009,68 +1073,8 @@ export const CartScreen = () => {
                         </View>
                       )}
 
-                      {/* CTA Action Buttons - Responsive Mobile Stacking (Same Settle & Print in Pick Up and Dine In) */}
-                      <View className="flex-col sm:flex-row gap-2.5 sm:gap-3">
-                        {/* Button 1: Print Bill Only */}
-                        <TouchableOpacity
-                          onPress={handlePrintBillOnly}
-                          disabled={isPrintingBillOnly || isSettling || cartItems.length === 0}
-                          className={`flex-1 py-3.5 sm:py-4 px-3 rounded-2xl items-center justify-center flex-row border ${cartItems.length > 0
-                            ? isDark ? 'bg-slate-800 border-indigo-500/50 active:bg-slate-700' : 'bg-indigo-50 border-indigo-300 active:bg-indigo-100'
-                            : isDark ? 'bg-slate-850 border-slate-800 opacity-50' : 'bg-slate-100 border-slate-200 opacity-50'
-                            }`}
-                        >
-                          {isPrintingBillOnly ? (
-                            <ActivityIndicator size="small" color="#6366F1" />
-                          ) : (
-                            <View className="flex-row items-center">
-                              <Printer size={16} color={isDark ? '#A5B4FC' : '#4F46E5'} />
-                              <Text
-                                className={`font-black text-xs sm:text-sm ml-2 ${isDark ? 'text-indigo-200' : 'text-indigo-700'}`}
-                                numberOfLines={1}
-                                ellipsizeMode="tail"
-                              >
-                                {isSingleKotMode ? 'Print Token' : 'Print Bill'}
-                              </Text>
-                            </View>
-                          )}
-                        </TouchableOpacity>
-
-                        {/* Button 2: Settle & Save Bill (Restricted to Biller and above) */}
-                        {isBillerOrAbove ? (
-                          <TouchableOpacity
-                            onPress={() => handleSaveAndSettle(false)}
-                            disabled={isSettling || isPrintingBillOnly || remaining > 0 || cartItems.length === 0}
-                            className={`flex-1 sm:flex-[1.3] py-3.5 sm:py-4 px-3 rounded-2xl items-center justify-center flex-row shadow-lg ${remaining === 0 && cartItems.length > 0
-                              ? 'bg-emerald-600 shadow-emerald-600/30 active:opacity-90'
-                              : isDark ? 'bg-slate-800 opacity-60' : 'bg-slate-200 opacity-60'
-                              }`}
-                          >
-                            {isSettling ? (
-                              <ActivityIndicator size="small" color="white" />
-                            ) : (
-                              <View className="flex-row items-center">
-                                <CheckCircle2 size={16} color="white" />
-                                <Text
-                                  className="text-white font-black text-xs sm:text-sm ml-2"
-                                  numberOfLines={1}
-                                  ellipsizeMode="tail"
-                                >
-                                  {remaining === 0 ? 'Settle & Save' : `Pending ₹${remaining.toFixed(2)}`}
-                                </Text>
-                              </View>
-                            )}
-                          </TouchableOpacity>
-                        ) : (
-                          <View className={`flex-1 sm:flex-[1.3] py-3 px-3 rounded-2xl border items-center justify-center ${
-                            isDark ? 'bg-amber-950/30 border-amber-500/40' : 'bg-amber-50 border-amber-300'
-                          }`}>
-                            <Text className={`font-bold text-xs text-center ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
-                              Biller / Manager settles bill
-                            </Text>
-                          </View>
-                        )}
-                      </View>
+                      {/* CTA Action Buttons */}
+                      {renderCheckoutActions(true)}
                     </View>
                   )}
                 </View>

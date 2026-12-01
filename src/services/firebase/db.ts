@@ -893,7 +893,13 @@ export const DBServices = {
   },
 
   // 7. Cart State Synchronization
-  async updateCart(tableNo: number, items: any[], tenantId?: string, locationId?: string): Promise<void> {
+  async updateCart(
+    tableNo: number,
+    items: any[],
+    tenantId?: string,
+    locationId?: string,
+    resetBillPrinted: boolean = false
+  ): Promise<void> {
     if (tableNo === 0) return;
     try {
       const { useAuthStore } = require('../../store/auth.store');
@@ -903,8 +909,12 @@ export const DBServices = {
         ? collection(db, 'tenants', tenantId, 'locations', locationId, 'tables')
         : collection(db, 'tables');
 
-      const q = query(colRef, where('tableNo', '==', tableNo));
-      const snapshot = await getDocs(q);
+      const numericTableNo = Number(tableNo);
+      const stringTableNo = String(tableNo);
+      let snapshot = await getDocs(query(colRef, where('tableNo', '==', numericTableNo)));
+      if (snapshot.empty) {
+        snapshot = await getDocs(query(colRef, where('tableNo', '==', stringTableNo)));
+      }
       const isRunning = items.length > 0;
 
       let processedItems = items;
@@ -920,6 +930,9 @@ export const DBServices = {
           status: isRunning ? 'running' : 'available',
           activeWaiterName: isRunning ? (currentUser?.name || 'Staff') : null,
           activeWaiterId: isRunning ? (currentUser?.id || 'staff') : null,
+          ...(resetBillPrinted || !isRunning
+            ? { billPrinted: false, billPrintedAt: null, billNo: null }
+            : {}),
           updatedAt: serverTimestamp()
         })
       );

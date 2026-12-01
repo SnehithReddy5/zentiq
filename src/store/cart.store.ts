@@ -68,13 +68,26 @@ const recordLocalWrite = (tableNo: number) => {
   lastLocalWriteTime[tableNo] = Date.now();
 };
 
-const shouldIgnoreFirestoreUpdate = (tableNo: number): boolean => {
+const shouldIgnoreFirestoreUpdate = (tableNo: number, windowMs: number = 5000): boolean => {
   const lastWrite = lastLocalWriteTime[tableNo] || 0;
-  // Ignore Firestore echo if we modified locally in the last 3000ms
-  return Date.now() - lastWrite < 3000;
+  // Ignore Firestore echo while local edit + Firestore persistence settle
+  return Date.now() - lastWrite < windowMs;
 };
 
-const debounceSyncCart = (tableNo: number, items: CartItem[]) => {
+const flushSyncCartNow = (tableNo: number, items: CartItem[], resetBillPrinted: boolean = false) => {
+  if (tableNo === 0) return;
+  if (syncTimeouts[tableNo]) {
+    clearTimeout(syncTimeouts[tableNo]);
+    delete syncTimeouts[tableNo];
+  }
+  const tenantId = useTenantStore.getState().tenant?.id;
+  const locationId = useTenantStore.getState().activeLocationId;
+  DBServices.updateCart(tableNo, items, tenantId, locationId || undefined, resetBillPrinted).catch(err =>
+    console.error(`Failed to flush cart for Table ${tableNo} to Firestore:`, err)
+  );
+};
+
+const debounceSyncCart = (tableNo: number, items: CartItem[], resetBillPrinted: boolean = false) => {
   if (tableNo === 0) return;
   if (syncTimeouts[tableNo]) {
     clearTimeout(syncTimeouts[tableNo]);
@@ -82,7 +95,7 @@ const debounceSyncCart = (tableNo: number, items: CartItem[]) => {
   syncTimeouts[tableNo] = setTimeout(() => {
     const tenantId = useTenantStore.getState().tenant?.id;
     const locationId = useTenantStore.getState().activeLocationId;
-    DBServices.updateCart(tableNo, items, tenantId, locationId || undefined).catch(err => 
+    DBServices.updateCart(tableNo, items, tenantId, locationId || undefined, resetBillPrinted).catch(err => 
       console.error(`Failed to sync cart for Table ${tableNo} to Firestore:`, err)
     );
     delete syncTimeouts[tableNo];
@@ -96,62 +109,111 @@ const syncRunningOrderToFirestore = (tableNo: number, cartItems: CartItem[]) => 
     const { useTableStore } = require('./table.store');
     const tenantId = useTenantStore.getState().tenant?.id;
     const locationId = useTenantStore.getState().activeLocationId;
-    const runningOrder = useOrderStore.getState().orders.find(
+    const currentOrders = useOrderStore.getState().orders;
+    const runningOrders = currentOrders.filter(
       (o: any) => (o.status === 'RUNNING' || o.status === 'running') && Number(o.tableNo) === Number(tableNo)
     );
-    if (runningOrder && runningOrder.id) {
-      const firestoreItems = cartItems.map(i => ({
-        itemId: i.itemId,
-        itemName: i.itemName,
-        price: i.price,
-        qty: i.qty,
-        variantId: i.variantId || null,
-        variantName: i.variantName || null,
-        selectedOptions: i.selectedOptions || null,
-        customizationKey: i.customizationKey || null,
-        note: i.note || '',
-        sentQty: typeof i.sentQty === 'number' ? Math.min(i.sentQty, i.qty) : 0,
-      }));
+    const firestoreItems = cartItems.map(i => ({
+      itemId: i.itemId,
+      itemName: i.itemName,
+      price: i.price,
+      qty: i.qty,
+      variantId: i.variantId || null,
+      variantName: i.variantName || null,
+      selectedOptions: i.selectedOptions || null,
+      customizationKey: i.customizationKey || null,
+      note: i.note || '',
+      sentQty: typeof i.sentQty === 'number' ? Math.min(i.sentQty, i.qty) : 0,
+    }));
+
+    // Always update tableStore immediately (including cartItems) so stale table.cartItems never leaks back
+    useTableStore.setState({
+      tables: useTableStore.getState().tables.map((t: any) =>
+        Number(t.tableNo) === Number(tableNo)
+          ? {
+              ...t,
+              cartItems: firestoreItems,
+              status: firestoreItems.length > 0 ? 'running' : 'available',
+              billPrinted: false,
+              billNo: null,
+            }
+          : t
+      )
+    });
+
+    if (runningOrders.length > 0) {
+      const { DBServices } = require('../services/firebase/db');
+
+      if (firestoreItems.length === 0) {
+        // Last item removed -> cancel all active running orders on this table so nothing resurrects
+        const runningIds = new Set(runningOrders.map((o: any) => o.id));
+        useOrderStore.setState({
+          orders: currentOrders.filter((o: any) => !runningIds.has(o.id)),
+        });
+
+        for (const ro of runningOrders) {
+          if (ro && ro.id) {
+            DBServices.updateOrder(ro.id, {
+              items: [],
+              totalAmount: 0,
+              subtotal: 0,
+              status: 'CANCELLED',
+              billPrinted: false,
+              billNo: null,
+            }, tenantId, ro.locationId || locationId || undefined).catch((err: any) => {
+              console.warn('Failed to cancel empty running order:', err);
+            });
+          }
+        }
+        return;
+      }
+
+      const primaryOrder = runningOrders[0];
+      const duplicateOrders = runningOrders.slice(1);
+      const duplicateIds = new Set(duplicateOrders.map((o: any) => o.id));
       const newTotal = firestoreItems.reduce((s, i) => s + (i.price * i.qty), 0);
 
       // 1. Immediately update local order store optimistically so memory has fresh items
       // When items or quantities change, reset billPrinted to false so a fresh bill can be printed
-      const currentOrders = useOrderStore.getState().orders;
-      const updatedOrders = currentOrders.map((o: any) =>
-        o.id === runningOrder.id
-          ? {
-              ...o,
-              items: firestoreItems,
-              totalAmount: newTotal,
-              subtotal: newTotal,
-              billPrinted: false,
-              billNo: null,
-            }
-          : o
-      );
+      const updatedOrders = currentOrders
+        .filter((o: any) => !duplicateIds.has(o.id))
+        .map((o: any) =>
+          o.id === primaryOrder.id
+            ? {
+                ...o,
+                items: firestoreItems,
+                totalAmount: newTotal,
+                subtotal: newTotal,
+                billPrinted: false,
+                billNo: null,
+              }
+            : o
+        );
       useOrderStore.setState({ orders: updatedOrders });
 
-      // 2. Persist to Firestore: order items + reset billPrinted
-      const { DBServices } = require('../services/firebase/db');
-      DBServices.updateOrder(runningOrder.id, {
-        items: firestoreItems,
-        totalAmount: newTotal,
-        subtotal: newTotal,
-        billPrinted: false,
-        billNo: null,
-      }, tenantId, runningOrder.locationId || locationId || undefined).catch((err: any) => {
-        console.warn('Failed to sync cart changes to running order:', err);
-      });
+      // 2. Persist primary running order to Firestore and cancel any duplicate running orders
+      if (primaryOrder.id) {
+        DBServices.updateOrder(primaryOrder.id, {
+          items: firestoreItems,
+          totalAmount: newTotal,
+          subtotal: newTotal,
+          billPrinted: false,
+          billNo: null,
+        }, tenantId, primaryOrder.locationId || locationId || undefined).catch((err: any) => {
+          console.warn('Failed to sync cart changes to running order:', err);
+        });
+      }
 
-      // 3. Clear billPrinted on table document in Firestore & tableStore
-      DBServices.updateTableBillPrinted(tableNo, false, undefined, tenantId, locationId || undefined).catch(() => {});
-      useTableStore.setState({
-        tables: useTableStore.getState().tables.map((t: any) =>
-          Number(t.tableNo) === Number(tableNo)
-            ? { ...t, status: 'running', billPrinted: false, billNo: null }
-            : t
-        )
-      });
+      for (const dup of duplicateOrders) {
+        if (dup && dup.id) {
+          DBServices.updateOrder(dup.id, {
+            items: [],
+            status: 'CANCELLED',
+            billPrinted: false,
+            billNo: null,
+          }, tenantId, dup.locationId || locationId || undefined).catch(() => {});
+        }
+      }
     }
   } catch (err) {
     console.warn('Failed to sync cart changes to running order:', err);
@@ -367,12 +429,14 @@ export const useCartStore = create<CartState>()(
         recordLocalWrite(tableNo);
         const currentCarts = get().carts;
         const tableCart = consolidateCartItems(currentCarts[tableNo] || []);
+        const hasVariantFilter = variantId !== undefined && variantId !== null && variantId !== '';
+        const hasCustomFilter = customizationKey !== undefined && customizationKey !== null && customizationKey !== '';
         const checkItemMatches = (i: CartItem): boolean => {
-          const vMatch = (variantId !== undefined && variantId !== null)
+          const vMatch = hasVariantFilter
             ? (i.variantId === variantId || i.variantName === variantId)
             : true;
           if (!vMatch) return false;
-          const cMatch = (customizationKey !== undefined && customizationKey !== null)
+          const cMatch = hasCustomFilter
             ? (i.customizationKey === customizationKey)
             : true;
           if (!cMatch) return false;
@@ -388,7 +452,8 @@ export const useCartStore = create<CartState>()(
             [tableNo]: newItems
           }
         });
-        debounceSyncCart(tableNo, newItems);
+        // Flush immediately so navigating back or table snapshots never resurrect the removed item
+        flushSyncCartNow(tableNo, newItems, true);
         // Also update the running order in Firestore so the removal persists
         syncRunningOrderToFirestore(tableNo, newItems);
       },
@@ -396,13 +461,15 @@ export const useCartStore = create<CartState>()(
         recordLocalWrite(tableNo);
         const currentCarts = get().carts;
         const tableCart = consolidateCartItems(currentCarts[tableNo] || []);
+        const hasVariantFilter = variantId !== undefined && variantId !== null && variantId !== '';
+        const hasCustomFilter = customizationKey !== undefined && customizationKey !== null && customizationKey !== '';
 
         const checkItemMatches = (i: CartItem): boolean => {
-          const vMatch = (variantId !== undefined && variantId !== null)
+          const vMatch = hasVariantFilter
             ? (i.variantId === variantId || i.variantName === variantId)
             : true;
           if (!vMatch) return false;
-          const cMatch = (customizationKey !== undefined && customizationKey !== null)
+          const cMatch = hasCustomFilter
             ? (i.customizationKey === customizationKey)
             : true;
           if (!cMatch) return false;
@@ -434,7 +501,7 @@ export const useCartStore = create<CartState>()(
             [tableNo]: newItems
           }
         });
-        debounceSyncCart(tableNo, newItems);
+        flushSyncCartNow(tableNo, newItems, true);
         // Also update the running order in Firestore so the quantity change persists
         syncRunningOrderToFirestore(tableNo, newItems);
       },
