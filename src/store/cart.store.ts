@@ -1,11 +1,18 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { OrderItem } from '../types/order.types';
+import { OrderAuditEntry, OrderItem, RemovedOrderItemLog } from '../types/order.types';
 import { DBServices } from '../services/firebase/db';
 import { useTenantStore } from './tenant.store';
 
 export type CartItem = Omit<OrderItem, 'id' | 'orderId'> & { sentQty?: number };
+
+export interface CartMutationAuditContext {
+  reason?: string;
+  actorName?: string;
+  actorRole?: string;
+  stage?: 'PRE_PRINT' | 'POST_PRINT';
+}
 
 export const getCartItemKey = (item: {
   itemId?: string;
@@ -102,7 +109,11 @@ const debounceSyncCart = (tableNo: number, items: CartItem[], resetBillPrinted: 
   }, 250);
 };
 
-const syncRunningOrderToFirestore = (tableNo: number, cartItems: CartItem[]) => {
+const syncRunningOrderToFirestore = (
+  tableNo: number,
+  cartItems: CartItem[],
+  auditDelta?: { removedLog?: RemovedOrderItemLog; auditEntry?: OrderAuditEntry }
+) => {
   if (tableNo === 0) return;
   try {
     const { useOrderStore } = require('./order.store');
@@ -145,10 +156,48 @@ const syncRunningOrderToFirestore = (tableNo: number, cartItems: CartItem[]) => 
       const { DBServices } = require('../services/firebase/db');
 
       if (firestoreItems.length === 0) {
-        // Last item removed -> cancel all active running orders on this table so nothing resurrects
+        // Last item removed -> mark running orders CANCELLED while preserving audit & removed item logs
+        const primaryOrder = runningOrders[0];
+        const prevRemoved = Array.isArray(primaryOrder?.removedItems) ? primaryOrder.removedItems : [];
+        const prevAudit = Array.isArray(primaryOrder?.auditLog) ? primaryOrder.auditLog : [];
+        const nextRemoved = auditDelta?.removedLog ? [...prevRemoved, auditDelta.removedLog] : prevRemoved;
+        const cancelReason = auditDelta?.removedLog?.reason || 'All items removed from order';
+        const cancelledBy = auditDelta?.removedLog?.removedBy || 'Staff';
+        const cancelledByRole = auditDelta?.removedLog?.removedByRole || 'MANAGER';
+        const cancelAudit: OrderAuditEntry = {
+          action: 'CANCELLED',
+          message: `Order auto-cancelled after removing remaining item(s) by ${cancelledBy}`,
+          reason: cancelReason,
+          actorName: cancelledBy,
+          actorRole: cancelledByRole,
+          timestamp: new Date().toISOString(),
+        };
+        const nextAudit = [
+          ...prevAudit,
+          ...(auditDelta?.auditEntry ? [auditDelta.auditEntry] : []),
+          cancelAudit,
+        ];
+
         const runningIds = new Set(runningOrders.map((o: any) => o.id));
         useOrderStore.setState({
-          orders: currentOrders.filter((o: any) => !runningIds.has(o.id)),
+          orders: currentOrders.map((o: any) =>
+            runningIds.has(o.id)
+              ? {
+                  ...o,
+                  items: [],
+                  totalAmount: 0,
+                  subtotal: 0,
+                  status: 'CANCELLED',
+                  cancelReason,
+                  cancelledBy,
+                  cancelledByRole,
+                  removedItems: o.id === primaryOrder.id ? nextRemoved : o.removedItems,
+                  auditLog: o.id === primaryOrder.id ? nextAudit : o.auditLog,
+                  billPrinted: false,
+                  billNo: null,
+                }
+              : o
+          ),
         });
 
         for (const ro of runningOrders) {
@@ -158,6 +207,11 @@ const syncRunningOrderToFirestore = (tableNo: number, cartItems: CartItem[]) => 
               totalAmount: 0,
               subtotal: 0,
               status: 'CANCELLED',
+              cancelReason,
+              cancelledBy,
+              cancelledByRole,
+              cancelledAt: new Date(),
+              ...(ro.id === primaryOrder.id ? { removedItems: nextRemoved, auditLog: nextAudit } : {}),
               billPrinted: false,
               billNo: null,
             }, tenantId, ro.locationId || locationId || undefined).catch((err: any) => {
@@ -172,6 +226,10 @@ const syncRunningOrderToFirestore = (tableNo: number, cartItems: CartItem[]) => 
       const duplicateOrders = runningOrders.slice(1);
       const duplicateIds = new Set(duplicateOrders.map((o: any) => o.id));
       const newTotal = firestoreItems.reduce((s, i) => s + (i.price * i.qty), 0);
+      const prevRemoved = Array.isArray(primaryOrder?.removedItems) ? primaryOrder.removedItems : [];
+      const prevAudit = Array.isArray(primaryOrder?.auditLog) ? primaryOrder.auditLog : [];
+      const nextRemoved = auditDelta?.removedLog ? [...prevRemoved, auditDelta.removedLog] : prevRemoved;
+      const nextAudit = auditDelta?.auditEntry ? [...prevAudit, auditDelta.auditEntry] : prevAudit;
 
       // 1. Immediately update local order store optimistically so memory has fresh items
       // When items or quantities change, reset billPrinted to false so a fresh bill can be printed
@@ -182,6 +240,8 @@ const syncRunningOrderToFirestore = (tableNo: number, cartItems: CartItem[]) => 
             ? {
                 ...o,
                 items: firestoreItems,
+                removedItems: nextRemoved,
+                auditLog: nextAudit,
                 totalAmount: newTotal,
                 subtotal: newTotal,
                 billPrinted: false,
@@ -195,6 +255,8 @@ const syncRunningOrderToFirestore = (tableNo: number, cartItems: CartItem[]) => 
       if (primaryOrder.id) {
         DBServices.updateOrder(primaryOrder.id, {
           items: firestoreItems,
+          removedItems: nextRemoved,
+          auditLog: nextAudit,
           totalAmount: newTotal,
           subtotal: newTotal,
           billPrinted: false,
@@ -226,8 +288,8 @@ interface CartState {
   syncRemoteCarts: (remoteCarts: Record<number, CartItem[]>) => void;
   syncRunningOrderItems: (tableNo: number, confirmedItems: CartItem[]) => void;
   addItem: (tableNo: number, item: Omit<OrderItem, 'id' | 'orderId'>) => void;
-  removeItem: (tableNo: number, itemId: string, variantId?: string | null, customizationKey?: string | null) => void;
-  updateQuantity: (tableNo: number, itemId: string, qty: number, variantId?: string | null, customizationKey?: string | null) => void;
+  removeItem: (tableNo: number, itemId: string, variantId?: string | null, customizationKey?: string | null, auditContext?: CartMutationAuditContext) => void;
+  updateQuantity: (tableNo: number, itemId: string, qty: number, variantId?: string | null, customizationKey?: string | null, auditContext?: CartMutationAuditContext) => void;
   updateNote: (tableNo: number, itemId: string, note: string, variantId?: string | null, customizationKey?: string | null) => void;
   markAsSent: (tableNo: number) => void;
   clearCart: (tableNo: number) => void;
@@ -425,7 +487,7 @@ export const useCartStore = create<CartState>()(
           } catch (_) {}
         }
       },
-      removeItem: (tableNo, itemId, variantId, customizationKey) => {
+      removeItem: (tableNo, itemId, variantId, customizationKey, auditContext) => {
         recordLocalWrite(tableNo);
         const currentCarts = get().carts;
         const tableCart = consolidateCartItems(currentCarts[tableNo] || []);
@@ -445,6 +507,7 @@ export const useCartStore = create<CartState>()(
           if (i.itemName && itemId && i.itemName.trim().toLowerCase() === itemId.trim().toLowerCase()) return true;
           return false;
         };
+        const removedMatched = tableCart.filter(checkItemMatches);
         const newItems = tableCart.filter(i => !checkItemMatches(i));
         set({
           carts: {
@@ -454,10 +517,38 @@ export const useCartStore = create<CartState>()(
         });
         // Flush immediately so navigating back or table snapshots never resurrect the removed item
         flushSyncCartNow(tableNo, newItems, true);
-        // Also update the running order in Firestore so the removal persists
-        syncRunningOrderToFirestore(tableNo, newItems);
+        let auditDelta: { removedLog?: RemovedOrderItemLog; auditEntry?: OrderAuditEntry } | undefined;
+        if (auditContext?.reason && removedMatched.length > 0) {
+          const primary = removedMatched[0];
+          const removedQty = removedMatched.reduce((sum, it) => sum + (it.qty || 1), 0);
+          const nowIso = new Date().toISOString();
+          auditDelta = {
+            removedLog: {
+              itemId: primary.itemId,
+              itemName: primary.itemName,
+              variantName: primary.variantName || undefined,
+              removedQty,
+              price: Number(primary.price || 0),
+              reason: auditContext.reason,
+              removedBy: auditContext.actorName || 'Manager',
+              removedByRole: auditContext.actorRole,
+              removedAt: nowIso,
+              stage: auditContext.stage,
+            },
+            auditEntry: {
+              action: 'ITEM_REMOVED',
+              message: `Removed ${removedQty}x ${primary.itemName}${primary.variantName ? ` (${primary.variantName})` : ''}`,
+              reason: auditContext.reason,
+              actorName: auditContext.actorName || 'Manager',
+              actorRole: auditContext.actorRole,
+              timestamp: nowIso,
+            },
+          };
+        }
+        // Also update the running order in Firestore so the removal & audit log persist
+        syncRunningOrderToFirestore(tableNo, newItems, auditDelta);
       },
-      updateQuantity: (tableNo, itemId, qty, variantId, customizationKey) => {
+      updateQuantity: (tableNo, itemId, qty, variantId, customizationKey, auditContext) => {
         recordLocalWrite(tableNo);
         const currentCarts = get().carts;
         const tableCart = consolidateCartItems(currentCarts[tableNo] || []);
@@ -479,6 +570,7 @@ export const useCartStore = create<CartState>()(
           return false;
         };
 
+        const prevMatched = tableCart.find(checkItemMatches);
         let newItems: CartItem[];
         if (qty <= 0) {
           newItems = tableCart.filter(i => !checkItemMatches(i));
@@ -502,8 +594,37 @@ export const useCartStore = create<CartState>()(
           }
         });
         flushSyncCartNow(tableNo, newItems, true);
-        // Also update the running order in Firestore so the quantity change persists
-        syncRunningOrderToFirestore(tableNo, newItems);
+        let auditDelta: { removedLog?: RemovedOrderItemLog; auditEntry?: OrderAuditEntry } | undefined;
+        if (auditContext?.reason && prevMatched && qty < (prevMatched.qty || 1)) {
+          const removedQty = Math.max(1, (prevMatched.qty || 1) - Math.max(0, qty));
+          const nowIso = new Date().toISOString();
+          auditDelta = {
+            removedLog: {
+              itemId: prevMatched.itemId,
+              itemName: prevMatched.itemName,
+              variantName: prevMatched.variantName || undefined,
+              removedQty,
+              price: Number(prevMatched.price || 0),
+              reason: auditContext.reason,
+              removedBy: auditContext.actorName || 'Manager',
+              removedByRole: auditContext.actorRole,
+              removedAt: nowIso,
+              stage: auditContext.stage,
+            },
+            auditEntry: {
+              action: qty <= 0 ? 'ITEM_REMOVED' : 'ITEM_QTY_REDUCED',
+              message: qty <= 0
+                ? `Removed ${removedQty}x ${prevMatched.itemName}${prevMatched.variantName ? ` (${prevMatched.variantName})` : ''}`
+                : `Reduced ${prevMatched.itemName}${prevMatched.variantName ? ` (${prevMatched.variantName})` : ''} from ${prevMatched.qty} to ${qty}`,
+              reason: auditContext.reason,
+              actorName: auditContext.actorName || 'Manager',
+              actorRole: auditContext.actorRole,
+              timestamp: nowIso,
+            },
+          };
+        }
+        // Also update the running order in Firestore so the quantity change & audit log persist
+        syncRunningOrderToFirestore(tableNo, newItems, auditDelta);
       },
       updateNote: (tableNo, itemId, note, variantId, customizationKey) => {
         recordLocalWrite(tableNo);
@@ -599,8 +720,11 @@ export const useCartStore = create<CartState>()(
             }
 
             if (runningOrders.length > 0) {
+              const runningIds = new Set(runningOrders.map((ro: any) => ro.id));
               useOrderStore.setState({
-                orders: currentOrders.filter((o: any) => !runningOrders.some((ro: any) => ro.id === o.id))
+                orders: currentOrders.map((o: any) =>
+                  runningIds.has(o.id) ? { ...o, status: 'CANCELLED' } : o
+                )
               });
             }
 

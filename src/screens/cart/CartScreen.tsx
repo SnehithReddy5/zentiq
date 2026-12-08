@@ -1,5 +1,7 @@
 import { getBaseItemName } from '../../utils/itemDisplay';
+import { isManagerOrAdminRole } from '../../utils/rbac';
 import { toast } from '../../utils/toast';
+import { ReasonPromptModal } from '../../components/common/ReasonPromptModal';
 import React, { useState, useMemo, useEffect } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, Alert, ActivityIndicator, TextInput } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -46,6 +48,25 @@ export const CartScreen = () => {
   const { themeMode } = useThemeStore();
   const isDark = themeMode === 'dark';
   const isSingleKotMode = settings.printerWorkflowMode === 'SINGLE_KOT_ONLY' || settings.printerWorkflowMode === 'TOKEN_ONLY';
+  const canManageItemRemoval = isManagerOrAdminRole(user?.role);
+  const [printedBillNo, setPrintedBillNo] = useState<number | null>(null);
+
+  const runningOrderForTable = useMemo(() => {
+    if (tableNo === 0) return null;
+    return orders.find(
+      (o: any) => (o.status === 'RUNNING' || o.status === 'running') && Number(o.tableNo) === Number(tableNo)
+    ) || null;
+  }, [orders, tableNo]);
+
+  const isBillPrinted = Boolean(
+    tableNo !== 0 && (
+      runningOrderForTable?.billPrinted === true ||
+      printedBillNo !== null ||
+      (useTableStore.getState().tables.find((t: any) => Number(t.tableNo) === Number(tableNo)) as any)?.billPrinted === true
+    )
+  );
+
+  const [pendingRemoval, setPendingRemoval] = useState<{ item: any; mode: 'DECREMENT' | 'REMOVE' } | null>(null);
 
   const cartItems = useMemo(() => consolidateCartItems(carts[tableNo] || []), [carts, tableNo]);
 
@@ -55,17 +76,37 @@ export const CartScreen = () => {
   };
 
   const handleDecrement = (item: any) => {
-    setPrintedBillNo(null);
-    if (item.qty > 1) {
-      updateQuantity(tableNo, item.itemId, item.qty - 1, item.variantId || item.variantName, item.customizationKey);
-    } else {
-      removeItem(tableNo, item.itemId, item.variantId || item.variantName, item.customizationKey);
+    if (!canManageItemRemoval) {
+      toast.warning('Only Manager or Admin can remove items from an order.', 'Authorization Required');
+      return;
     }
+    setPendingRemoval({ item, mode: 'DECREMENT' });
   };
 
   const handleRemoveItem = (item: any) => {
+    if (!canManageItemRemoval) {
+      toast.warning('Only Manager or Admin can remove items from an order.', 'Authorization Required');
+      return;
+    }
+    setPendingRemoval({ item, mode: 'REMOVE' });
+  };
+
+  const executePendingItemRemoval = (reason: string) => {
+    if (!pendingRemoval) return;
+    const { item, mode } = pendingRemoval;
+    const auditCtx = {
+      reason,
+      actorName: user?.name || 'Manager',
+      actorRole: user?.role || 'MANAGER',
+      stage: isBillPrinted ? ('POST_PRINT' as const) : ('PRE_PRINT' as const),
+    };
     setPrintedBillNo(null);
-    removeItem(tableNo, item.itemId, item.variantId || item.variantName, item.customizationKey);
+    if (mode === 'DECREMENT' && item.qty > 1) {
+      updateQuantity(tableNo, item.itemId, item.qty - 1, item.variantId || item.variantName, item.customizationKey, auditCtx);
+    } else {
+      removeItem(tableNo, item.itemId, item.variantId || item.variantName, item.customizationKey, auditCtx);
+    }
+    setPendingRemoval(null);
   };
 
   // Keep CartScreen continuously synchronized with live running orders (including customer QR self-orders)
@@ -153,7 +194,6 @@ export const CartScreen = () => {
   const [payments, setPayments] = useState<{ method: string; amount: number }[]>([]);
   const [isSettling, setIsSettling] = useState(false);
   const [isPrintingBillOnly, setIsPrintingBillOnly] = useState(false);
-  const [printedBillNo, setPrintedBillNo] = useState<number | null>(null);
 
   // Sync default selected method if activePaymentMethods change
   useEffect(() => {
@@ -351,11 +391,10 @@ export const CartScreen = () => {
             <TouchableOpacity
               onPress={handleSettleAndPrint}
               disabled={isDisabled}
-              className={`flex-1 py-3.5 sm:py-4 px-4 rounded-2xl items-center justify-center flex-row shadow-lg ${
-                !hasPendingSplit && cartItems.length > 0
+              className={`flex-1 py-3.5 sm:py-4 px-4 rounded-2xl items-center justify-center flex-row shadow-lg ${!hasPendingSplit && cartItems.length > 0
                   ? 'bg-emerald-600 shadow-emerald-600/30 active:opacity-90'
                   : isDark ? 'bg-slate-800 opacity-60' : 'bg-slate-200 opacity-60'
-              }`}
+                }`}
             >
               {isSettling ? (
                 <ActivityIndicator size="small" color="white" />
@@ -375,9 +414,8 @@ export const CartScreen = () => {
               )}
             </TouchableOpacity>
           ) : (
-            <View className={`flex-1 py-3 px-3 rounded-2xl border items-center justify-center ${
-              isDark ? 'bg-amber-950/30 border-amber-500/40' : 'bg-amber-50 border-amber-300'
-            }`}>
+            <View className={`flex-1 py-3 px-3 rounded-2xl border items-center justify-center ${isDark ? 'bg-amber-950/30 border-amber-500/40' : 'bg-amber-50 border-amber-300'
+              }`}>
               <Text className={`font-bold text-xs text-center ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
                 Biller / Manager settles bill
               </Text>
@@ -419,11 +457,10 @@ export const CartScreen = () => {
           <TouchableOpacity
             onPress={() => handleSaveAndSettle(false)}
             disabled={isDisabled}
-            className={`flex-1 sm:flex-[1.3] py-3.5 sm:py-4 px-3 rounded-2xl items-center justify-center flex-row shadow-lg ${
-              !hasPendingSplit && cartItems.length > 0
+            className={`flex-1 sm:flex-[1.3] py-3.5 sm:py-4 px-3 rounded-2xl items-center justify-center flex-row shadow-lg ${!hasPendingSplit && cartItems.length > 0
                 ? 'bg-emerald-600 shadow-emerald-600/30 active:opacity-90'
                 : isDark ? 'bg-slate-800 opacity-60' : 'bg-slate-200 opacity-60'
-            }`}
+              }`}
           >
             {isSettling ? (
               <ActivityIndicator size="small" color="white" />
@@ -445,9 +482,8 @@ export const CartScreen = () => {
             )}
           </TouchableOpacity>
         ) : (
-          <View className={`flex-1 sm:flex-[1.3] py-3 px-3 rounded-2xl border items-center justify-center ${
-            isDark ? 'bg-amber-950/30 border-amber-500/40' : 'bg-amber-50 border-amber-300'
-          }`}>
+          <View className={`flex-1 sm:flex-[1.3] py-3 px-3 rounded-2xl border items-center justify-center ${isDark ? 'bg-amber-950/30 border-amber-500/40' : 'bg-amber-50 border-amber-300'
+            }`}>
             <Text className={`font-bold text-xs text-center ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
               Biller / Manager settles bill
             </Text>
@@ -523,17 +559,15 @@ export const CartScreen = () => {
           {/* Left Panel (50% on desktop; collapsible items summary below payment on mobile) */}
           <View className={isLargePOS ? 'flex-1' : ''}>
             <View
-              className={`p-5 rounded-3xl mb-5 shadow-md border ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-              }`}
+              className={`p-5 rounded-3xl mb-5 shadow-md border ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+                }`}
             >
               <TouchableOpacity
                 disabled={isLargePOS}
                 activeOpacity={0.75}
                 onPress={() => setShowMobileItems(prev => !prev)}
-                className={`flex-row items-center justify-between pb-3 border-b ${
-                  isDark ? 'border-slate-800' : 'border-slate-200'
-                }`}
+                className={`flex-row items-center justify-between pb-3 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'
+                  }`}
               >
                 <View className="flex-row items-center flex-1 mr-2">
                   <Text className={`font-black text-base ${isDark ? 'text-white' : 'text-slate-900'}`}>
@@ -574,9 +608,8 @@ export const CartScreen = () => {
                 ) : !isLargePOS && !showMobileItems ? (
                   <TouchableOpacity
                     onPress={() => setShowMobileItems(true)}
-                    className={`py-2.5 px-3 rounded-xl border flex-row items-center justify-between ${
-                      isDark ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'
-                    }`}
+                    className={`py-2.5 px-3 rounded-xl border flex-row items-center justify-between ${isDark ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'
+                      }`}
                   >
                     <Text className={`text-xs flex-1 mr-2 ${isDark ? 'text-slate-300' : 'text-slate-600'}`} numberOfLines={1}>
                       {cartItems.map(i => `${i.qty}x ${getBaseItemName(i.itemName, i.variantName)}`).join(', ')}
@@ -587,9 +620,8 @@ export const CartScreen = () => {
                   cartItems.map((item, idx) => (
                     <View
                       key={`${item.itemId || 'cart'}-${item.variantName || ''}-${idx}`}
-                      className={`flex-row items-center justify-between py-2.5 border-b ${
-                        isDark ? 'border-slate-800/60' : 'border-slate-100'
-                      } last:border-b-0`}
+                      className={`flex-row items-center justify-between py-2.5 border-b ${isDark ? 'border-slate-800/60' : 'border-slate-100'
+                        } last:border-b-0`}
                     >
                       <View className="flex-1 mr-3 min-w-0">
                         <Text className={`text-xs font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
@@ -614,13 +646,11 @@ export const CartScreen = () => {
                       </View>
 
                       <View className="flex-row items-center gap-1.5 shrink-0">
-                        <View className={`flex-row items-center rounded-full px-1 py-0.5 border ${
-                          isDark ? 'bg-slate-950 border-slate-700' : 'bg-slate-100 border-slate-300'
-                        }`}>
+                        <View className={`flex-row items-center rounded-full px-1 py-0.5 border ${isDark ? 'bg-slate-950 border-slate-700' : 'bg-slate-100 border-slate-300'
+                          }`}>
                           <TouchableOpacity
-                            className={`w-6 h-6 rounded-full items-center justify-center active:opacity-75 ${
-                              isDark ? 'bg-slate-800' : 'bg-white'
-                            }`}
+                            className={`w-6 h-6 rounded-full items-center justify-center active:opacity-75 ${isDark ? 'bg-slate-800' : 'bg-white'
+                              }`}
                             onPress={() => handleDecrement(item)}
                             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                           >
@@ -689,16 +719,15 @@ export const CartScreen = () => {
                 {/* Discount Field (Enabled for Biller and above only) */}
                 {isBillerOrAbove && (
                   <View className={`py-2.5 my-1 border-t border-b ${isDark ? 'border-slate-800/80' : 'border-slate-200'}`}>
-                    <View className="flex-row items-center justify-between">
+                    <View className="flex-row items-whwhcenter justify-between">
                       <View className="flex-row items-center">
                         <Tag size={13} color="#A855F7" />
                         <Text className="text-purple-400 font-bold text-xs ml-1.5">
                           Discount (₹)
                         </Text>
                       </View>
-                      <View className={`flex-row items-center rounded-xl px-2.5 py-1 w-28 border ${
-                        isDark ? 'bg-slate-950 border-purple-500/40' : 'bg-slate-50 border-purple-300'
-                      }`}>
+                      <View className={`flex-row items-center rounded-xl px-2.5 py-1 w-28 border ${isDark ? 'bg-slate-950 border-purple-500/40' : 'bg-slate-50 border-purple-300'
+                        }`}>
                         <Text className="text-purple-400 font-bold text-xs mr-1">₹</Text>
                         <TextInput
                           placeholder="0"
@@ -739,16 +768,14 @@ export const CartScreen = () => {
 
           {/* Right Panel: Pure KOT Mode OR Dynamic Payment Settlement */}
           <View className={isLargePOS ? 'w-[480px]' : ''}>
-            <View className={`p-5 rounded-3xl mb-5 shadow-md border ${
-              isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-            }`}>
+            <View className={`p-5 rounded-3xl mb-5 shadow-md border ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+              }`}>
 
               {/* CASE 1: PURE KOT MODE (Payments Disabled in Store Settings) */}
               {!paymentsEnabled || activePaymentMethods.length === 0 ? (
                 <View>
-                  <View className={`flex-row items-center justify-between pb-3 mb-4 border-b ${
-                    isDark ? 'border-slate-800' : 'border-slate-200'
-                  }`}>
+                  <View className={`flex-row items-center justify-between pb-3 mb-4 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'
+                    }`}>
                     <View className="flex-row items-center">
                       <Utensils size={20} color="#F59E0B" />
                       <Text className={`font-black text-base ml-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>Kitchen KOT Dispatch</Text>
@@ -758,15 +785,13 @@ export const CartScreen = () => {
                     </View>
                   </View>
 
-                  <View className={`p-4 rounded-2xl border mb-5 ${
-                    isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
-                  }`}>
+                  <View className={`p-4 rounded-2xl border mb-5 ${isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
+                    }`}>
                     <Text className={`text-xs leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
                       Payment collection is currently turned OFF in Store Settings. Tapping below will print the kitchen ticket and create an active running order without collecting payment.
                     </Text>
-                    <View className={`flex-row items-center justify-between mt-3 pt-3 border-t ${
-                      isDark ? 'border-slate-850' : 'border-slate-200'
-                    }`}>
+                    <View className={`flex-row items-center justify-between mt-3 pt-3 border-t ${isDark ? 'border-slate-850' : 'border-slate-200'
+                      }`}>
                       <Text className="text-slate-400 text-xs font-semibold">Order Total:</Text>
                       <Text className={`font-black text-lg ${isDark ? 'text-white' : 'text-slate-900'}`}>₹{cartTotal.toFixed(2)}</Text>
                     </View>
@@ -797,9 +822,8 @@ export const CartScreen = () => {
                 <View>
                   {/* Payment Mode Segmented Tab (Only shown if split payments are enabled) */}
                   {allowSplit && (
-                    <View className={`flex-row p-1 rounded-2xl mb-5 border ${
-                      isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'
-                    }`}>
+                    <View className={`flex-row p-1 rounded-2xl mb-5 border ${isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'
+                      }`}>
                       <TouchableOpacity
                         onPress={() => setPaymentMode('FULL')}
                         className={`flex-1 py-2 rounded-xl items-center ${paymentMode === 'FULL' ? 'bg-[#5D3FD3] shadow-sm' : 'bg-transparent'
@@ -842,15 +866,14 @@ export const CartScreen = () => {
                           return (
                             <TouchableOpacity
                               key={m}
-                              className={`flex-1 min-w-[90px] p-3.5 rounded-2xl border-2 items-center ${
-                                isSelected
+                              className={`flex-1 min-w-[90px] p-3.5 rounded-2xl border-2 items-center ${isSelected
                                   ? isDark
                                     ? 'bg-[#5D3FD3]/30 border-[#7C3AED]'
                                     : 'bg-[#5D3FD3] border-[#5D3FD3] shadow-sm'
                                   : isDark
                                     ? 'bg-slate-800/80 border-slate-700'
                                     : 'bg-slate-50 border-slate-300'
-                              }`}
+                                }`}
                               onPress={() => setSelectedMethod(m)}
                             >
                               {m === 'CASH' ? (
@@ -863,9 +886,8 @@ export const CartScreen = () => {
                                 <HelpCircle size={22} color={iconColor} />
                               )}
                               <Text
-                                className={`font-black text-xs mt-1.5 ${
-                                  isSelected ? 'text-white' : (isDark ? 'text-slate-200' : 'text-slate-800')
-                                }`}
+                                className={`font-black text-xs mt-1.5 ${isSelected ? 'text-white' : (isDark ? 'text-slate-200' : 'text-slate-800')
+                                  }`}
                                 numberOfLines={1}
                               >
                                 {m}
@@ -877,41 +899,36 @@ export const CartScreen = () => {
 
                       {/* Cash Return Change Calculator (if Cash is selected) */}
                       {selectedMethod === 'CASH' && (
-                        <View className={`p-3.5 rounded-2xl border mb-4 ${
-                          isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
-                        }`}>
+                        <View className={`p-3.5 rounded-2xl border mb-4 ${isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
+                          }`}>
                           <View className="mb-2.5">
                             <Text className={`text-xs font-semibold mb-2 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>Cash Handed by Customer:</Text>
                             <View className="flex-row flex-wrap gap-2 mb-2">
                               <TouchableOpacity
                                 onPress={() => setCashTendered(cartTotal.toFixed(0))}
-                                className={`px-3 py-1.5 rounded-xl border ${
-                                  isDark ? 'bg-slate-800 border-slate-700 active:bg-slate-700' : 'bg-indigo-50 border-indigo-200 active:bg-indigo-100'
-                                }`}
+                                className={`px-3 py-1.5 rounded-xl border ${isDark ? 'bg-slate-800 border-slate-700 active:bg-slate-700' : 'bg-indigo-50 border-indigo-200 active:bg-indigo-100'
+                                  }`}
                               >
                                 <Text className={`text-xs font-bold ${isDark ? 'text-purple-400' : 'text-indigo-700'}`}>Exact (₹{cartTotal.toFixed(0)})</Text>
                               </TouchableOpacity>
                               <TouchableOpacity
                                 onPress={() => setCashTendered('500')}
-                                className={`px-3 py-1.5 rounded-xl border ${
-                                  isDark ? 'bg-slate-800 border-slate-700 active:bg-slate-700' : 'bg-slate-200 border-slate-300 active:bg-slate-300'
-                                }`}
+                                className={`px-3 py-1.5 rounded-xl border ${isDark ? 'bg-slate-800 border-slate-700 active:bg-slate-700' : 'bg-slate-200 border-slate-300 active:bg-slate-300'
+                                  }`}
                               >
                                 <Text className={`text-xs font-bold ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>₹500</Text>
                               </TouchableOpacity>
                               <TouchableOpacity
                                 onPress={() => setCashTendered('1000')}
-                                className={`px-3 py-1.5 rounded-xl border ${
-                                  isDark ? 'bg-slate-800 border-slate-700 active:bg-slate-700' : 'bg-slate-200 border-slate-300 active:bg-slate-300'
-                                }`}
+                                className={`px-3 py-1.5 rounded-xl border ${isDark ? 'bg-slate-800 border-slate-700 active:bg-slate-700' : 'bg-slate-200 border-slate-300 active:bg-slate-300'
+                                  }`}
                               >
                                 <Text className={`text-xs font-bold ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>₹1000</Text>
                               </TouchableOpacity>
                               <TouchableOpacity
                                 onPress={() => setCashTendered('2000')}
-                                className={`px-3 py-1.5 rounded-xl border ${
-                                  isDark ? 'bg-slate-800 border-slate-700 active:bg-slate-700' : 'bg-slate-200 border-slate-300 active:bg-slate-300'
-                                }`}
+                                className={`px-3 py-1.5 rounded-xl border ${isDark ? 'bg-slate-800 border-slate-700 active:bg-slate-700' : 'bg-slate-200 border-slate-300 active:bg-slate-300'
+                                  }`}
                               >
                                 <Text className={`text-xs font-bold ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>₹2000</Text>
                               </TouchableOpacity>
@@ -924,15 +941,13 @@ export const CartScreen = () => {
                             keyboardType="numeric"
                             value={cashTendered}
                             onChangeText={setCashTendered}
-                            className={`border rounded-xl px-3 py-2 font-bold text-sm ${
-                              isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
-                            }`}
+                            className={`border rounded-xl px-3 py-2 font-bold text-sm ${isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                              }`}
                           />
 
                           {parseFloat(cashTendered) > cartTotal && (
-                            <View className={`flex-row justify-between items-center mt-2 pt-2 border-t ${
-                              isDark ? 'border-slate-850' : 'border-slate-200'
-                            }`}>
+                            <View className={`flex-row justify-between items-center mt-2 pt-2 border-t ${isDark ? 'border-slate-850' : 'border-slate-200'
+                              }`}>
                               <Text className="text-amber-500 font-bold text-xs">Return Change:</Text>
                               <Text className="text-amber-500 font-black text-sm">
                                 ₹{(parseFloat(cashTendered) - cartTotal).toFixed(2)}
@@ -943,9 +958,8 @@ export const CartScreen = () => {
                       )}
 
                       {/* Summary Card */}
-                      <View className={`p-3 rounded-2xl border mb-5 flex-row justify-between items-center ${
-                        isDark ? 'bg-slate-950/40 border-slate-800/80' : 'bg-slate-100 border-slate-200'
-                      }`}>
+                      <View className={`p-3 rounded-2xl border mb-5 flex-row justify-between items-center ${isDark ? 'bg-slate-950/40 border-slate-800/80' : 'bg-slate-100 border-slate-200'
+                        }`}>
                         <Text className="text-slate-400 text-xs">Full Payment via <Text className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>{selectedMethod}</Text></Text>
                         <Text className="text-emerald-500 font-black text-lg">₹{cartTotal.toFixed(2)}</Text>
                       </View>
@@ -958,15 +972,13 @@ export const CartScreen = () => {
                     <View>
                       {/* Ledger Balance Strip */}
                       <View className="flex-row gap-2 mb-4">
-                        <View className={`flex-1 p-2.5 rounded-2xl border items-center ${
-                          isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'
-                        }`}>
+                        <View className={`flex-1 p-2.5 rounded-2xl border items-center ${isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'
+                          }`}>
                           <Text className="text-slate-400 text-[10px] uppercase font-bold">Total Bill</Text>
                           <Text className={`font-black text-sm mt-0.5 ${isDark ? 'text-white' : 'text-slate-900'}`}>₹{cartTotal.toFixed(2)}</Text>
                         </View>
-                        <View className={`flex-1 p-2.5 rounded-2xl border items-center ${
-                          isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'
-                        }`}>
+                        <View className={`flex-1 p-2.5 rounded-2xl border items-center ${isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'
+                          }`}>
                           <Text className="text-slate-400 text-[10px] uppercase font-bold">Recorded</Text>
                           <Text className="text-indigo-400 font-black text-sm mt-0.5">₹{totalPaid.toFixed(2)}</Text>
                         </View>
@@ -983,9 +995,8 @@ export const CartScreen = () => {
 
                       {/* Add Split Section (only if balance remains) */}
                       {remaining > 0 && (
-                        <View className={`p-3.5 rounded-2xl border mb-4 ${
-                          isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
-                        }`}>
+                        <View className={`p-3.5 rounded-2xl border mb-4 ${isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
+                          }`}>
                           <Text className="text-slate-400 text-xs font-bold mb-2">Record Part Payment:</Text>
 
                           {/* Dynamic Split Method Selector */}
@@ -996,21 +1007,19 @@ export const CartScreen = () => {
                                 <TouchableOpacity
                                   key={m}
                                   onPress={() => setSelectedMethod(m)}
-                                  className={`flex-1 min-w-[70px] py-2 rounded-xl border items-center ${
-                                    isSelected
+                                  className={`flex-1 min-w-[70px] py-2 rounded-xl border items-center ${isSelected
                                       ? isDark
                                         ? 'bg-[#5D3FD3]/30 border-[#7C3AED]'
                                         : 'bg-[#5D3FD3] border-[#5D3FD3]'
                                       : isDark
                                         ? 'bg-slate-800 border-slate-700'
                                         : 'bg-white border-slate-300'
-                                  }`}
+                                    }`}
                                 >
-                                  <Text className={`text-[11px] font-bold ${
-                                    isSelected
+                                  <Text className={`text-[11px] font-bold ${isSelected
                                       ? 'text-white'
                                       : (isDark ? 'text-slate-300' : 'text-slate-700')
-                                  }`}>
+                                    }`}>
                                     {m}
                                   </Text>
                                 </TouchableOpacity>
@@ -1020,9 +1029,8 @@ export const CartScreen = () => {
 
                           {/* Part Amount Input & Add Button */}
                           <View className="flex-row gap-2 items-center">
-                            <View className={`flex-1 border rounded-xl px-3 py-2 flex-row items-center ${
-                              isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'
-                            }`}>
+                            <View className={`flex-1 border rounded-xl px-3 py-2 flex-row items-center ${isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'
+                              }`}>
                               <Text className="text-slate-400 font-bold mr-1">₹</Text>
                               <TextInput
                                 placeholder="0.00"
@@ -1045,16 +1053,14 @@ export const CartScreen = () => {
 
                       {/* Recorded Splits History List */}
                       {payments.length > 0 && (
-                        <View className={`border p-3 rounded-2xl mb-4 ${
-                          isDark ? 'bg-slate-950/50 border-slate-800' : 'bg-slate-50 border-slate-200'
-                        }`}>
+                        <View className={`border p-3 rounded-2xl mb-4 ${isDark ? 'bg-slate-950/50 border-slate-800' : 'bg-slate-50 border-slate-200'
+                          }`}>
                           <Text className="text-slate-400 text-[11px] font-bold uppercase mb-2">
                             Recorded Split Parts ({payments.length}):
                           </Text>
                           {payments.map((p, idx) => (
-                            <View key={idx} className={`flex-row justify-between items-center py-1.5 border-b ${
-                              isDark ? 'border-slate-850' : 'border-slate-200'
-                            } last:border-b-0`}>
+                            <View key={idx} className={`flex-row justify-between items-center py-1.5 border-b ${isDark ? 'border-slate-850' : 'border-slate-200'
+                              } last:border-b-0`}>
                               <View className="flex-row items-center">
                                 <CheckCircle2 size={13} color="#10B981" />
                                 <Text className={`text-xs font-semibold ml-1.5 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>{p.method}</Text>
@@ -1083,6 +1089,22 @@ export const CartScreen = () => {
           </View>
         </View>
       </ScrollView>
+
+      <ReasonPromptModal
+        visible={Boolean(pendingRemoval)}
+        title={pendingRemoval?.mode === 'DECREMENT' && pendingRemoval?.item?.qty > 1 ? 'Reduce Item Quantity' : 'Remove Item from Order'}
+        subtitle={
+          pendingRemoval
+            ? `${getBaseItemName(pendingRemoval.item.itemName, pendingRemoval.item.variantName)} (Current Qty: ${pendingRemoval.item.qty})`
+            : undefined
+        }
+        confirmLabel={pendingRemoval?.mode === 'DECREMENT' && pendingRemoval?.item?.qty > 1 ? 'Reduce Qty' : 'Remove Item'}
+        placeholder="Why is this item being removed? (e.g. Customer changed mind, Wrong entry...)"
+        presets={['Customer Changed Mind', 'Wrong Entry', 'Out of Stock', 'Quality / Delay Issue']}
+        isDark={isDark}
+        onCancel={() => setPendingRemoval(null)}
+        onConfirm={executePendingItemRemoval}
+      />
     </SafeAreaView>
   );
 };

@@ -326,8 +326,8 @@ export const HamburgerMenu = ({ isVisible, onClose }: HamburgerMenuProps) => {
                 </TouchableOpacity>
               )}
 
-              {/* Staff & User Management: Admin Only */}
-              {isSuperAdmin && (
+              {/* Staff & User Management: Admin & Manager */}
+              {isManager && (
                 <TouchableOpacity
                   onPress={() => navigateTo(Routes.USER_MANAGEMENT)}
                   className={`flex-row items-center justify-between p-3 rounded-2xl ${

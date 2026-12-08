@@ -15,6 +15,7 @@ import {
   runTransaction,
   writeBatch,
   limit,
+  arrayUnion,
 } from 'firebase/firestore';
 import { db } from './config';
 export function cleanFirestoreData<T>(data: T): T {
@@ -752,6 +753,75 @@ export const DBServices = {
     await updateDoc(orderRef, { status, updatedAt: serverTimestamp() });
   },
 
+  async cancelOrderWithReason(
+    id: string,
+    params: { reason: string; cancelledBy: string; cancelledByRole?: string },
+    tenantId?: string,
+    locationId?: string
+  ): Promise<void> {
+    const orderRef = (tenantId && locationId)
+      ? doc(db, 'tenants', tenantId, 'locations', locationId, 'orders', id)
+      : doc(db, 'orders', id);
+    const nowIso = new Date().toISOString();
+    await updateDoc(orderRef, cleanFirestoreData({
+      status: 'CANCELLED',
+      cancelReason: params.reason.trim(),
+      cancelledBy: params.cancelledBy || 'Admin',
+      cancelledByRole: params.cancelledByRole || 'ADMIN',
+      cancelledAt: serverTimestamp(),
+      auditLog: arrayUnion({
+        action: 'CANCELLED',
+        message: `Order cancelled by ${params.cancelledBy || 'Admin'}`,
+        reason: params.reason.trim(),
+        actorName: params.cancelledBy || 'Admin',
+        actorRole: params.cancelledByRole || 'ADMIN',
+        timestamp: nowIso,
+      }),
+      updatedAt: serverTimestamp(),
+    }));
+  },
+
+  async fetchOrdersByDateRange(
+    tenantId: string,
+    locationId: string | null | undefined,
+    startDate: Date,
+    endDate: Date,
+    locationsList?: Array<{ id: string; name: string; status?: string }>
+  ): Promise<Order[]> {
+    if (!tenantId) return [];
+    const fetchFromCol = async (colRef: any, locName?: string): Promise<Order[]> => {
+      const q = query(
+        colRef,
+        where('createdAt', '>=', startDate),
+        where('createdAt', '<=', endDate),
+        orderBy('createdAt', 'desc')
+      );
+      const snap = await getDocs(q);
+      const list: Order[] = [];
+      snap.forEach((d) => {
+        list.push({ ...(d.data() as any), id: d.id, ...(locName ? { locationName: locName } : {}) } as Order);
+      });
+      return list;
+    };
+
+    if (locationId === 'ALL' && locationsList && locationsList.length > 0) {
+      const activeLocs = locationsList.filter(l => l.status !== 'DISABLED');
+      const perLoc = await Promise.all(
+        activeLocs.map(loc =>
+          fetchFromCol(collection(db, 'tenants', tenantId, 'locations', loc.id, 'orders'), loc.name).catch(() => [])
+        )
+      );
+      return perLoc.flat();
+    }
+
+    if (locationId && locationId !== 'ALL') {
+      const locName = locationsList?.find(l => l.id === locationId)?.name;
+      return fetchFromCol(collection(db, 'tenants', tenantId, 'locations', locationId, 'orders'), locName);
+    }
+
+    return fetchFromCol(collection(db, 'tenants', tenantId, 'orders'));
+  },
+
   async updateOrder(id: string, updates: Record<string, any>, tenantId?: string, locationId?: string): Promise<void> {
     const orderRef = (tenantId && locationId)
       ? doc(db, 'tenants', tenantId, 'locations', locationId, 'orders', id)
@@ -778,6 +848,7 @@ export const DBServices = {
       orderType?: string;
       tableNo?: number;
       discount?: number;
+      auditEntry?: Record<string, any>;
     },
     tenantId?: string,
     locationId?: string
@@ -804,6 +875,7 @@ export const DBServices = {
       captainId: data.captainId || 'staff',
       captainName: data.captainName || 'Staff',
       ...(data.items && data.items.length > 0 ? { items: data.items } : {}),
+      ...(data.auditEntry ? { auditLog: arrayUnion(data.auditEntry) } : {}),
       billRequested: false, // Reset bill request flag upon settlement
       settledAt: serverTimestamp(),
       updatedAt: serverTimestamp(),

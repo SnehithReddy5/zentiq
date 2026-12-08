@@ -54,16 +54,16 @@ export class OrderSummaryExcelService {
   static async exportOrderSummary(options: OrderSummaryExportOptions): Promise<{ count: number; filename: string }> {
     const { orders, tenantName = 'Vasudha Restaurant', locationName = 'Main Branch', startDate, endDate, periodLabel } = options;
 
-    const isCancelled = (o: any) => String(o.status || '').toUpperCase() === 'CANCELLED';
-
-    // Filter orders by date range and EXCLUDE all cancelled orders from Excel
-    const validOrders = orders.filter((o) => {
-      if (isCancelled(o)) return false;
+    // Filter orders by date range and EXCLUDE cancelled orders from totals
+    const isCancelled = (o: Order) => String(o.status || '').toUpperCase() === 'CANCELLED';
+    const rangeOrders = orders.filter((o) => {
       const oDate = this.parseOrderDate(o.createdAt);
       if (startDate && oDate < startDate) return false;
       if (endDate && oDate > endDate) return false;
       return true;
     });
+    const cancelledCount = rangeOrders.filter(isCancelled).length;
+    const validOrders = rangeOrders.filter((o) => !isCancelled(o));
 
     if (validOrders.length === 0) {
       throw new Error('No successful orders found for the selected date range.');
@@ -74,7 +74,7 @@ export class OrderSummaryExcelService {
       return this.parseOrderDate(a.createdAt).getTime() - this.parseOrderDate(b.createdAt).getTime();
     });
 
-    // Find highest and lowest orders among successful orders
+    // Find highest and lowest orders among successful orders (based on Net Total Paid)
     let highestIndex = -1;
     let lowestIndex = -1;
     let highestAmount = -Infinity;
@@ -92,7 +92,14 @@ export class OrderSummaryExcelService {
       }
     });
 
-    const totalRevenue = sortedOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+    const totalDiscount = sortedOrders.reduce((sum, o) => sum + (Number(o.discount) || 0), 0);
+    const netRevenue = sortedOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+    // Gross Revenue does NOT subtract discounts
+    const totalRevenue = netRevenue + totalDiscount;
+    const totalTaxes = sortedOrders.reduce((sum, o) => {
+      const netAmt = Number(o.totalAmount) || 0;
+      return sum + (typeof o.tax === 'number' ? o.tax : (netAmt > 0 ? netAmt - (netAmt / 1.05) : 0));
+    }, 0);
     const avgOrder = sortedOrders.length > 0 ? totalRevenue / sortedOrders.length : 0;
 
     // Payment Methods Aggregation
@@ -155,27 +162,41 @@ export class OrderSummaryExcelService {
     sheetData.push([]); // blank
 
     // KPI Summary Section
-    sheetData.push(['--- SALES SUMMARY & KEY METRICS ---']);
+    sheetData.push(['--- SALES SUMMARY & KEY METRICS (ALL AMOUNTS IN INR ₹) ---']);
     sheetData.push(['Total Completed Orders', sortedOrders.length]);
-    sheetData.push(['Total Sales Revenue', `INR ${totalRevenue.toFixed(2)}`]);
-    sheetData.push(['Average Order Value', `INR ${avgOrder.toFixed(2)}`]);
+    sheetData.push(['Cancelled Orders Excluded', cancelledCount]);
+    sheetData.push(['Gross Sales Revenue (Before Discount)', `INR ${totalRevenue.toFixed(2)}`]);
+    sheetData.push(['Overall Discounts Given', `INR ${totalDiscount.toFixed(2)}`]);
+    sheetData.push(['Net Sales Revenue Collected', `INR ${netRevenue.toFixed(2)}`]);
+    sheetData.push(['Total GST / Taxes Included', `INR ${totalTaxes.toFixed(2)}`]);
+    sheetData.push(['Average Order Value (Gross)', `INR ${avgOrder.toFixed(2)}`]);
 
     // Multi-Branch Breakdown (Automatically included when downloading All Branches or multiple outlets)
-    const branchMap: Record<string, { count: number; revenue: number }> = {};
+    const branchMap: Record<string, { count: number; grossRevenue: number; discount: number; netRevenue: number }> = {};
     sortedOrders.forEach((o) => {
       const bName = (o as any).locationName || locationName || 'Main Branch';
       if (!branchMap[bName]) {
-        branchMap[bName] = { count: 0, revenue: 0 };
+        branchMap[bName] = { count: 0, grossRevenue: 0, discount: 0, netRevenue: 0 };
       }
+      const disc = Number(o.discount) || 0;
+      const net = Number(o.totalAmount) || 0;
       branchMap[bName].count += 1;
-      branchMap[bName].revenue += Number(o.totalAmount) || 0;
+      branchMap[bName].discount += disc;
+      branchMap[bName].netRevenue += net;
+      branchMap[bName].grossRevenue += net + disc;
     });
 
     if (Object.keys(branchMap).length > 1) {
       sheetData.push([]);
       sheetData.push(['--- BRANCH-WISE SALES BREAKDOWN ---']);
       Object.entries(branchMap).forEach(([bName, data]) => {
-        sheetData.push([bName, `${data.count} Orders`, `INR ${data.revenue.toFixed(2)}`]);
+        sheetData.push([
+          bName,
+          `${data.count} Orders`,
+          `Gross: INR ${data.grossRevenue.toFixed(2)}`,
+          `Discount: INR ${data.discount.toFixed(2)}`,
+          `Net Collected: INR ${data.netRevenue.toFixed(2)}`
+        ]);
       });
     }
     if (highestIndex >= 0) {
@@ -235,8 +256,9 @@ export class OrderSummaryExcelService {
       'Items Ordered (Qty)',
       'Payment Mode',
       'Subtotal (₹)',
+      'Discount (₹)',
       'Taxes (₹)',
-      'Total Amount (₹)',
+      'Net Paid (₹)',
       'Peak Indicator'
     ]);
 
@@ -260,9 +282,15 @@ export class OrderSummaryExcelService {
         payMode = String(o.paymentMethod).toUpperCase();
       }
 
-      const totalAmt = Number(o.totalAmount) || 0;
-      const subtotal = totalAmt > 0 ? (totalAmt / 1.05) : 0;
-      const taxes = totalAmt - subtotal;
+      const netAmt = Number(o.totalAmount) || 0;
+      const discAmt = Number(o.discount) || 0;
+      const grossAmt = netAmt + discAmt;
+      const taxes = typeof o.tax === 'number'
+        ? o.tax
+        : (netAmt > 0 ? Math.max(0, netAmt - (netAmt / 1.05)) : 0);
+      const subtotal = typeof o.subtotal === 'number'
+        ? o.subtotal
+        : Math.max(0, grossAmt - taxes);
 
       let indicator = '';
       if (idx === highestIndex) {
@@ -283,8 +311,9 @@ export class OrderSummaryExcelService {
         itemsList,
         payMode,
         Number(subtotal.toFixed(2)),
+        Number(discAmt.toFixed(2)),
         Number(taxes.toFixed(2)),
-        Number(totalAmt.toFixed(2)),
+        Number(netAmt.toFixed(2)),
         indicator
       ]);
     });
@@ -294,16 +323,18 @@ export class OrderSummaryExcelService {
     ws['!cols'] = [
       { wch: 6 },  // S.No
       { wch: 20 }, // Date & Time
+      { wch: 18 }, // Branch
       { wch: 14 }, // Bill #
       { wch: 12 }, // KOT #
-      { wch: 12 }, // Order Type
+      { wch: 14 }, // Order Type
       { wch: 10 }, // Table #
       { wch: 18 }, // Cashier
-      { wch: 45 }, // Items Ordered
+      { wch: 42 }, // Items Ordered
       { wch: 16 }, // Payment Mode
       { wch: 14 }, // Subtotal
+      { wch: 14 }, // Discount
       { wch: 12 }, // Taxes
-      { wch: 16 }, // Total Amount
+      { wch: 16 }, // Net Paid
       { wch: 26 }  // Peak Indicator
     ];
 

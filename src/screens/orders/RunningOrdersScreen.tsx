@@ -25,14 +25,15 @@ import {
   ChevronUp,
   Utensils,
   ArrowLeft,
-  Trash2,
   FileSpreadsheet,
   Download,
   Banknote,
   Smartphone,
   Calendar,
   Filter,
-  Tag
+  Tag,
+  History,
+  Ban
 } from 'lucide-react-native';
 import { Header } from '../../components/common/Header';
 import { useThemeStore } from '../../store/theme.store';
@@ -40,12 +41,15 @@ import { useOrderStore } from '../../store/order.store';
 import { useTenantStore } from '../../store/tenant.store';
 import { useAuthStore } from '../../store/auth.store';
 import { usePrinterStore } from '../../store/printer.store';
+import { useTableStore } from '../../store/table.store';
 import { printerService } from '../../services/printer/printer.service';
 import { ESCPOSService } from '../../services/printer/escpos.service';
 import { DBServices } from '../../services/firebase/db';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { OrderSummaryDownloadModal } from './OrderSummaryDownloadModal';
 import { Order } from '../../types/order.types';
+import { isAdminRole } from '../../utils/rbac';
+import { ReasonPromptModal } from '../../components/common/ReasonPromptModal';
 
 // Safe date helpers
 const formatOrderDate = (createdAt: any) => {
@@ -269,6 +273,8 @@ const OrdersSummaryDashboard = React.memo(({
   onOpenItemFrequencyModal
 }: OrdersSummaryDashboardProps) => {
             const activeRevenue = timeScope === 'TODAY' ? stats.todayRevenue : stats.totalRevenue;
+            const activeDiscount = timeScope === 'TODAY' ? (stats.todayDiscount || 0) : (stats.totalDiscount || 0);
+            const activeNetRevenue = Math.max(0, activeRevenue - activeDiscount);
             const activeCount = timeScope === 'TODAY' ? stats.todayOrdersCount : stats.totalOrdersCount;
             const activeDineIn = timeScope === 'TODAY' ? stats.todayDineInCount : stats.dineInCount;
             const activePickup = timeScope === 'TODAY' ? stats.todayPickupCount : stats.pickupCount;
@@ -339,8 +345,9 @@ const OrdersSummaryDashboard = React.memo(({
                           <Text className="text-2xl font-black text-emerald-500" numberOfLines={1}>
                             ₹{activeRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </Text>
-                          <Text className={`text-[11px] mt-0.5 font-medium ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                          <Text className={`text-[10px] mt-0.5 font-medium ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                             {activeCount} orders <Text className={isDark ? 'text-slate-500' : 'text-slate-400'}>{formatBreakdownLong()}</Text>
+                            {activeDiscount > 0 ? ` • Net: ₹${activeNetRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })} (Disc: ₹${activeDiscount.toLocaleString('en-IN', { maximumFractionDigits: 0 })})` : ''}
                           </Text>
                         </View>
 
@@ -417,7 +424,22 @@ const OrdersSummaryDashboard = React.memo(({
                               ₹{activeRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                             </Text>
                             <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                              {timeScope === 'TODAY' ? `${stats.todayOrdersCount} orders today` : `${stats.totalOrdersCount} total orders`}
+                              Gross (incl. discounts) • Net ₹{activeNetRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                            </Text>
+                          </View>
+
+                          <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-purple-950/25 border-purple-500/30' : 'bg-purple-50 border-purple-200'}`}>
+                            <View className="flex-row items-center justify-between">
+                              <Text className={`text-[10px] font-bold uppercase ${isDark ? 'text-purple-300' : 'text-purple-700'}`}>
+                                Overall Discount
+                              </Text>
+                              <Tag size={13} color="#A855F7" />
+                            </View>
+                            <Text className="text-purple-500 font-black text-base mt-1" numberOfLines={1}>
+                              ₹{activeDiscount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                            </Text>
+                            <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                              {timeScope === 'TODAY' ? "Discounts given today" : "Total discounts given"}
                             </Text>
                           </View>
 
@@ -659,7 +681,7 @@ export const RunningOrdersScreen = () => {
   const { ordersGridColumns, isLargePOS } = useResponsiveLayout();
   const { themeMode } = useThemeStore();
   const isDark = themeMode === 'dark';
-  const isClientAdmin = user?.role === 'CLIENT_ADMIN' || user?.role === 'ADMIN' || user?.role === 'TENANT_SUPER_ADMIN' || user?.role === 'admin';
+  const isClientAdmin = isAdminRole(user?.role);
   const isPaymentsEnabled = features?.paymentsEnabled !== false;
 
   // Location filter: defaults to active branch or 'ALL'
@@ -699,9 +721,7 @@ export const RunningOrdersScreen = () => {
   const [isReprinting, setIsReprinting] = useState(false);
   const [isReprintingKitchen, setIsReprintingKitchen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [orderToDelete, setOrderToDelete] = useState<{ id: string; kotNo: number | string } | null>(null);
   const [orderToCancel, setOrderToCancel] = useState<any | null>(null);
-  const [isDeletingOrder, setIsDeletingOrder] = useState(false);
   const [isCancellingOrder, setIsCancellingOrder] = useState(false);
 
   // Reset selected branch cleanly when switching tenants
@@ -886,13 +906,17 @@ export const RunningOrdersScreen = () => {
       : (useServerAllTotals
           ? serverStats!.totalOrdersCount
           : (validBaseOrders.length > 0 ? validBaseOrders.length : (serverTotalCount ?? 0)));
+    const totalDiscount = useServerAllTotals
+      ? (serverStats?.totalDiscount ?? 0)
+      : validBaseOrders.reduce((sum, o) => sum + (Number(o.discount) || 0), 0);
     const totalRevenue = useServerAllTotals
       ? serverStats!.totalRevenue
-      : validBaseOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+      : validBaseOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0) + (Number(o.discount) || 0), 0);
     const averageOrderValue = totalOrdersCount > 0 ? totalRevenue / totalOrdersCount : 0;
 
     const todayOrdersCount = validTodayOrders.length;
-    const todayRevenue = validTodayOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+    const todayDiscount = validTodayOrders.reduce((sum, o) => sum + (Number(o.discount) || 0), 0);
+    const todayRevenue = validTodayOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0) + (Number(o.discount) || 0), 0);
     const todayAvgOrder = todayOrdersCount > 0 ? todayRevenue / todayOrdersCount : 0;
 
     const getOrderCategory = (o: any): 'DINE_IN' | 'PICKUP' | 'TAKEAWAY' | 'COUNTER' | 'ONLINE' => {
@@ -1148,22 +1172,21 @@ export const RunningOrdersScreen = () => {
       return Object.values(map).sort((a, b) => b.qty - a.qty);
     };
 
-    // Defer payment & item aggregations unless their respective tabs/modals are active
-    const shouldComputePayments = summaryTab === 'PAYMENTS';
-    const paymentsAll = shouldComputePayments ? calcPaymentBreakdown(validBaseOrders) : emptyPayments;
-    const paymentsToday = shouldComputePayments ? calcPaymentBreakdown(validTodayOrders) : emptyPayments;
+    const paymentsAll = calcPaymentBreakdown(validBaseOrders);
+    const paymentsToday = calcPaymentBreakdown(validTodayOrders);
 
-    const shouldComputeItems = summaryTab === 'ITEMS' || isItemFrequencyModalOpen;
-    const itemFrequencyAll = shouldComputeItems ? calcItemFrequency(validBaseOrders) : [];
-    const itemFrequencyToday = shouldComputeItems ? calcItemFrequency(validTodayOrders) : [];
+    const itemFrequencyAll = calcItemFrequency(validBaseOrders);
+    const itemFrequencyToday = calcItemFrequency(validTodayOrders);
 
     return {
       totalOrdersCount,
       totalRevenue,
+      totalDiscount,
       averageOrderValue,
       todayOrders,
       todayOrdersCount,
       todayRevenue,
+      todayDiscount,
       todayAvgOrder,
       todayDineInCount,
       todayPickupCount,
@@ -1191,7 +1214,7 @@ export const RunningOrdersScreen = () => {
       itemFrequencyAll,
       itemFrequencyToday
     };
-  }, [baseFilteredOrders, todayOrders, isReady, selectedOrderTypeFilter, search, serverTotalCount, serverStats, summaryTab, isItemFrequencyModalOpen]);
+  }, [baseFilteredOrders, todayOrders, isReady, selectedOrderTypeFilter, search, serverTotalCount, serverStats]);
 
   // Reprint Bill handler
   const handleReprintBill = async (order: any) => {
@@ -1273,6 +1296,9 @@ export const RunningOrdersScreen = () => {
 
       // 2. Mark order as COMPLETED
       await DBServices.updateOrderStatus(order.id, 'COMPLETED', tenant?.id, order.locationId || activeLocationId);
+      useOrderStore.setState((state) => ({
+        orders: state.orders.map((o: any) => (o.id === order.id ? { ...o, status: 'COMPLETED' } : o)),
+      }));
 
       // 3. Clear table and cart
       if (order.tableNo) {
@@ -1301,6 +1327,9 @@ export const RunningOrdersScreen = () => {
   const handleMarkFoodReady = async (order: any) => {
     try {
       await DBServices.updateOrderStatus(order.id, 'COMPLETED', tenant?.id, order.locationId || activeLocationId);
+      useOrderStore.setState((state) => ({
+        orders: state.orders.map((o: any) => (o.id === order.id ? { ...o, status: 'COMPLETED' } : o)),
+      }));
       if (order.tableNo) {
         await DBServices.updateTableStatusByNo(order.tableNo, 'available', tenant?.id, order.locationId || activeLocationId);
         try {
@@ -1319,51 +1348,94 @@ export const RunningOrdersScreen = () => {
     }
   };
 
-  // Cancel Order handler (Opens modal safely on Windows, Web & Mobile)
+  // Cancel Order handler (Admin only - Opens ReasonPromptModal cleanly)
   const handleCancelOrder = (order: any) => {
+    if (!isClientAdmin) {
+      toast.error('Only Admin can cancel orders.', 'Permission Denied');
+      return;
+    }
     setOrderToCancel(order);
   };
 
-  const executeCancelOrder = async () => {
+  const executeCancelOrder = async (reason: string) => {
     if (!orderToCancel) return;
     setIsCancellingOrder(true);
     try {
-      await DBServices.updateOrderStatus(orderToCancel.id, 'CANCELLED', tenant?.id, orderToCancel.locationId || activeLocationId);
+      const cancelledBy = user?.name || 'Admin';
+      const cancelledByRole = user?.role || 'ADMIN';
+      const locId = orderToCancel.locationId || activeLocationId || undefined;
+      await DBServices.cancelOrderWithReason(
+        orderToCancel.id,
+        { reason, cancelledBy, cancelledByRole },
+        tenant?.id,
+        locId
+      );
+
+      const newCancelEntry = {
+        action: 'CANCELLED' as const,
+        message: `Order cancelled by ${cancelledBy}`,
+        reason: reason.trim(),
+        actorName: cancelledBy,
+        actorRole: cancelledByRole,
+        timestamp: new Date().toISOString(),
+      };
+
+      // Keep order in Orders History with CANCELLED status & audit trail
+      useOrderStore.setState((state) => ({
+        orders: state.orders.map((o: any) =>
+          o.id === orderToCancel.id
+            ? {
+                ...o,
+                status: 'CANCELLED',
+                cancelReason: reason.trim(),
+                cancelledBy,
+                cancelledByRole,
+                auditLog: [...(Array.isArray(o.auditLog) ? o.auditLog : []), newCancelEntry],
+              }
+            : o
+        ),
+      }));
+
+      // Free linked table & clear its draft cart without removing the order from history
       if (orderToCancel.tableNo) {
-        await DBServices.updateTableStatusByNo(orderToCancel.tableNo, 'available', tenant?.id, orderToCancel.locationId || activeLocationId);
+        const tNo = Number(orderToCancel.tableNo);
+        await DBServices.updateTableStatusByNo(tNo, 'available', tenant?.id, locId);
+        DBServices.updateCart(tNo, [], tenant?.id, locId).catch(() => {});
         try {
           const { useCartStore } = require('../../store/cart.store');
-          useCartStore.getState().clearCart(orderToCancel.tableNo);
+          useCartStore.setState((state: any) => {
+            const nextCarts = { ...state.carts };
+            delete nextCarts[tNo];
+            return { carts: nextCarts };
+          });
+          useTableStore.setState((state) => ({
+            tables: state.tables.map((t) =>
+              Number(t.tableNo) === tNo
+                ? { ...t, status: 'available', billPrinted: false, billNo: null, cartItems: [] }
+                : t
+            ),
+          }));
         } catch (_) {}
       }
-      setSelectedOrder((prev: any) => prev ? { ...prev, status: 'CANCELLED' } : null);
-      toast.info(`Order #${orderToCancel.aggregatorOrderId || orderToCancel.kotNo} has been cancelled & Table cleared.`);
+
+      setSelectedOrder((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              status: 'CANCELLED',
+              cancelReason: reason.trim(),
+              cancelledBy,
+              cancelledByRole,
+              auditLog: [...(Array.isArray(prev.auditLog) ? prev.auditLog : []), newCancelEntry],
+            }
+          : null
+      );
+      toast.info(`Order #${orderToCancel.aggregatorOrderId || orderToCancel.kotNo} cancelled (excluded from revenue).`);
       setOrderToCancel(null);
     } catch (e: any) {
       toast.error(`Could not cancel order: ${e.message}`);
     } finally {
       setIsCancellingOrder(false);
-    }
-  };
-
-  // Delete Order handler (Admin / Manager only - Opens modal safely on Windows, Web & Mobile)
-  const handleDeleteOrder = (id: string, kotNo: number | string) => {
-    setOrderToDelete({ id, kotNo });
-  };
-
-  const executeDeleteOrder = async () => {
-    if (!orderToDelete) return;
-    setIsDeletingOrder(true);
-    try {
-      await DBServices.deleteOrder(orderToDelete.id, tenant?.id, activeLocationId || undefined);
-      setSelectedOrder(null);
-      setToastMessage('Order deleted successfully');
-      setTimeout(() => setToastMessage(null), 3000);
-      setOrderToDelete(null);
-    } catch (e: any) {
-      toast.error(`Could not delete order: ${e.message}`, 'Delete Error');
-    } finally {
-      setIsDeletingOrder(false);
     }
   };
 
@@ -1653,16 +1725,6 @@ export const RunningOrdersScreen = () => {
                       : (selectedOrder.tableNo ? `Table ${selectedOrder.tableNo}` : 'Takeaway')}
                   </Text>
                 </View>
-
-                {isClientAdmin && (
-                  <TouchableOpacity
-                    onPress={() => handleDeleteOrder(selectedOrder.id, selectedOrder.kotNo || selectedOrder.orderNumber || '0')}
-                    className="p-2 bg-red-500/20 border border-red-500/30 rounded-full ml-1"
-                    hitSlop={{ top: 15, bottom: 15, left: 15, right: 15 }}
-                  >
-                    <Trash2 size={18} color="#F87171" />
-                  </TouchableOpacity>
-                )}
               </View>
             </View>
 
@@ -1754,8 +1816,20 @@ export const RunningOrdersScreen = () => {
                   </View>
                   <View className="flex-row items-center shrink-0">
                     <Text className="text-xs text-slate-400 font-medium">Status:</Text>
-                    <View className="ml-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/30">
-                      <Text className="text-xs font-black text-emerald-400 uppercase">
+                    <View className={`ml-1.5 px-2.5 py-0.5 rounded-full border ${
+                      String(selectedOrder.status || '').toUpperCase() === 'CANCELLED'
+                        ? 'bg-rose-500/20 border-rose-500/40'
+                        : String(selectedOrder.status || '').toUpperCase() === 'RUNNING'
+                        ? 'bg-amber-500/20 border-amber-500/40'
+                        : 'bg-emerald-500/20 border-emerald-500/30'
+                    }`}>
+                      <Text className={`text-xs font-black uppercase ${
+                        String(selectedOrder.status || '').toUpperCase() === 'CANCELLED'
+                          ? 'text-rose-400'
+                          : String(selectedOrder.status || '').toUpperCase() === 'RUNNING'
+                          ? 'text-amber-300'
+                          : 'text-emerald-400'
+                      }`}>
                         {selectedOrder.status || 'COMPLETED'}
                       </Text>
                     </View>
@@ -1768,6 +1842,26 @@ export const RunningOrdersScreen = () => {
                   </View>
                 )}
               </View>
+
+              {/* Cancelled Banner */}
+              {String(selectedOrder.status || '').toUpperCase() === 'CANCELLED' && (
+                <View className="bg-rose-950/60 border border-rose-500/40 p-4 rounded-3xl mb-4">
+                  <View className="flex-row items-center mb-1.5">
+                    <Ban size={15} color="#FB7185" />
+                    <Text className="text-rose-300 font-black text-xs uppercase tracking-wider ml-1.5">
+                      Order Cancelled • Excluded from Revenue & Bill Totals
+                    </Text>
+                  </View>
+                  <Text className="text-rose-100 text-xs font-semibold">
+                    Reason: {selectedOrder.cancelReason || 'No reason recorded'}
+                  </Text>
+                  {selectedOrder.cancelledBy ? (
+                    <Text className="text-rose-300/80 text-[11px] mt-1">
+                      By {selectedOrder.cancelledBy} ({selectedOrder.cancelledByRole || 'ADMIN'})
+                    </Text>
+                  ) : null}
+                </View>
+              )}
 
               {/* Items Card */}
               <View className="bg-slate-900 p-5 rounded-3xl border border-slate-800 shadow-sm mb-4">
@@ -1802,77 +1896,208 @@ export const RunningOrdersScreen = () => {
               ) : null}
 
               {/* Bill Financials Card */}
-              <View className="bg-slate-900 p-5 rounded-3xl border border-slate-800 shadow-sm mb-4">
-                <Text className="text-[10px] text-slate-400 font-black uppercase tracking-wider mb-3">Receipt Invoice</Text>
+              {(() => {
+                const isCancelledOrder = String(selectedOrder.status || '').toUpperCase() === 'CANCELLED';
+                const netAmt = Number(selectedOrder.totalAmount || 0);
+                const discAmt = Number(selectedOrder.discount || 0);
+                const taxAmt = typeof selectedOrder.tax === 'number'
+                  ? selectedOrder.tax
+                  : Math.max(0, netAmt - (netAmt / 1.05));
+                const subAmt = typeof selectedOrder.subtotal === 'number'
+                  ? selectedOrder.subtotal
+                  : Math.max(0, netAmt + discAmt - taxAmt);
+                return (
+                  <View className="bg-slate-900 p-5 rounded-3xl border border-slate-800 shadow-sm mb-4">
+                    <Text className="text-[10px] text-slate-400 font-black uppercase tracking-wider mb-3">Receipt Invoice</Text>
 
-                <View className="flex-row justify-between items-center mb-2">
-                  <Text className="text-slate-400 text-xs">Total Quantity</Text>
-                  <Text className="text-white text-xs font-bold">
-                    {(selectedOrder.items || []).reduce((s: number, i: any) => s + (i.qty || 1), 0)} items
-                  </Text>
-                </View>
-                <View className="flex-row justify-between items-center mb-2">
-                  <Text className="text-slate-400 text-xs">Subtotal</Text>
-                  <Text className="text-slate-300 text-xs font-semibold">₹{((selectedOrder.totalAmount || 0) / 1.05).toFixed(2)}</Text>
-                </View>
-                <View className="flex-row justify-between items-center mb-3 pb-3 border-b border-slate-800">
-                  <Text className="text-slate-400 text-xs">Taxes (CGST + SGST)</Text>
-                  <Text className="text-purple-300 text-xs font-semibold">₹{((selectedOrder.totalAmount || 0) - ((selectedOrder.totalAmount || 0) / 1.05)).toFixed(2)}</Text>
-                </View>
-
-                {Number(selectedOrder.discount || 0) > 0 && (
-                  <View className="flex-row justify-between items-center mb-3 bg-purple-500/15 p-2.5 rounded-xl border border-purple-500/30">
-                    <View className="flex-row items-center">
-                      <Tag size={13} color="#C084FC" />
-                      <Text className="text-purple-300 text-xs font-bold ml-1.5">Discount Applied</Text>
+                    <View className="flex-row justify-between items-center mb-2">
+                      <Text className="text-slate-400 text-xs">Total Quantity</Text>
+                      <Text className="text-white text-xs font-bold">
+                        {(selectedOrder.items || []).reduce((s: number, i: any) => s + (i.qty || 1), 0)} items
+                      </Text>
                     </View>
-                    <Text className="text-purple-300 text-xs font-black">-₹{Number(selectedOrder.discount).toFixed(2)}</Text>
+                    <View className="flex-row justify-between items-center mb-2">
+                      <Text className="text-slate-400 text-xs">Subtotal (Before Discount)</Text>
+                      <Text className="text-slate-300 text-xs font-semibold">₹{subAmt.toFixed(2)}</Text>
+                    </View>
+                    <View className="flex-row justify-between items-center mb-3 pb-3 border-b border-slate-800">
+                      <Text className="text-slate-400 text-xs">Taxes (CGST + SGST)</Text>
+                      <Text className="text-purple-300 text-xs font-semibold">₹{taxAmt.toFixed(2)}</Text>
+                    </View>
+
+                    {discAmt > 0 && (
+                      <View className="flex-row justify-between items-center mb-3 bg-purple-500/15 p-2.5 rounded-xl border border-purple-500/30">
+                        <View className="flex-row items-center">
+                          <Tag size={13} color="#C084FC" />
+                          <Text className="text-purple-300 text-xs font-bold ml-1.5">Discount Applied</Text>
+                        </View>
+                        <Text className="text-purple-300 text-xs font-black">-₹{discAmt.toFixed(2)}</Text>
+                      </View>
+                    )}
+
+                    <View className="flex-row justify-between items-center">
+                      <Text className="text-white text-base font-bold">
+                        {isCancelledOrder
+                          ? 'Bill Amount (Cancelled)'
+                          : (selectedOrder.orderType === 'COUNTER' || selectedOrder.orderType === 'counter')
+                          ? 'Total Amount'
+                          : 'Total Paid'}
+                      </Text>
+                      <View className="items-end">
+                        {isCancelledOrder ? (
+                          <>
+                            <Text className="text-slate-500 text-sm font-bold line-through">₹{netAmt.toFixed(2)}</Text>
+                            <Text className="text-rose-400 text-lg font-black">₹0.00</Text>
+                          </>
+                        ) : (
+                          <Text className="text-emerald-400 text-2xl font-black">₹{netAmt.toFixed(2)}</Text>
+                        )}
+                      </View>
+                    </View>
+
+                    {/* Payment breakdown - Hidden for Quick Sale or Cancelled orders */}
+                    {!isCancelledOrder && (selectedOrder.orderType !== 'COUNTER' && selectedOrder.orderType !== 'counter') && selectedOrder.payments && selectedOrder.payments.length > 0 && (
+                      <View className="mt-3 pt-3 border-t border-slate-800">
+                        <Text className="text-slate-400 text-[10px] font-bold uppercase mb-2">Settlement Breakdown:</Text>
+                        {selectedOrder.payments.map((p: any, idx: number) => (
+                          <View key={idx} className="flex-row justify-between py-1">
+                            <Text className="text-slate-300 text-xs">{p.method}</Text>
+                            <Text className="text-emerald-400 text-xs font-bold">₹{Number(p.amount).toFixed(2)}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    )}
                   </View>
-                )}
+                );
+              })()}
 
-                <View className="flex-row justify-between items-center">
-                  <Text className="text-white text-base font-bold">
-                    {(selectedOrder.orderType === 'COUNTER' || selectedOrder.orderType === 'counter') ? 'Total Amount' : 'Total Paid'}
-                  </Text>
-                  <Text className="text-emerald-400 text-2xl font-black">₹{Number(selectedOrder.totalAmount || 0).toFixed(2)}</Text>
+              {/* Removed Items Log Card */}
+              {Array.isArray(selectedOrder.removedItems) && selectedOrder.removedItems.length > 0 && (
+                <View className="bg-rose-950/30 p-5 rounded-3xl border border-rose-500/30 shadow-sm mb-4">
+                  <View className="flex-row items-center justify-between mb-3">
+                    <Text className="text-[10px] text-rose-300 font-black uppercase tracking-wider">
+                      Removed / Reduced Items ({selectedOrder.removedItems.length})
+                    </Text>
+                    <Ban size={13} color="#FB7185" />
+                  </View>
+                  {selectedOrder.removedItems.map((rem: any, idx: number) => (
+                    <View key={idx} className="py-2.5 border-b border-rose-500/20 last:border-b-0">
+                      <View className="flex-row justify-between items-start">
+                        <View className="flex-1 mr-3">
+                          <Text className="text-rose-200 text-xs font-bold">
+                            -{rem.removedQty || 1}x {rem.itemName}{rem.variantName ? ` (${rem.variantName})` : ''}
+                          </Text>
+                          <Text className="text-rose-300/90 text-[11px] mt-0.5">
+                            Reason: {rem.reason || 'Not specified'}
+                          </Text>
+                          <Text className="text-slate-400 text-[10px] mt-0.5">
+                            By {rem.removedBy || 'Staff'}{rem.removedByRole ? ` (${rem.removedByRole})` : ''} • {formatOrderDate(rem.removedAt)}
+                          </Text>
+                        </View>
+                        <Text className="text-rose-300 font-bold text-xs">
+                          -₹{Number((rem.price || 0) * (rem.removedQty || 1)).toFixed(2)}
+                        </Text>
+                      </View>
+                    </View>
+                  ))}
                 </View>
+              )}
 
-                {/* Payment breakdown - Hidden for Quick Sale orders */}
-                {(selectedOrder.orderType !== 'COUNTER' && selectedOrder.orderType !== 'counter') && selectedOrder.payments && selectedOrder.payments.length > 0 && (
-                  <View className="mt-3 pt-3 border-t border-slate-800">
-                    <Text className="text-slate-400 text-[10px] font-bold uppercase mb-2">Settlement Breakdown:</Text>
-                    {selectedOrder.payments.map((p: any, idx: number) => (
-                      <View key={idx} className="flex-row justify-between py-1">
-                        <Text className="text-slate-300 text-xs">{p.method}</Text>
-                        <Text className="text-emerald-400 text-xs font-bold">₹{Number(p.amount).toFixed(2)}</Text>
+              {/* Complete Order Audit Log Card */}
+              {(() => {
+                const rawAudit: any[] = Array.isArray(selectedOrder.auditLog) && selectedOrder.auditLog.length > 0
+                  ? selectedOrder.auditLog
+                  : [
+                      {
+                        action: 'CREATED',
+                        message: `Order punched by ${selectedOrder.captainName || 'Staff'}`,
+                        actorName: selectedOrder.captainName || 'Staff',
+                        timestamp: selectedOrder.createdAt,
+                      },
+                      ...(selectedOrder.billPrinted
+                        ? [{
+                            action: 'BILL_PRINTED',
+                            message: `Bill #${selectedOrder.billNo || selectedOrder.orderNumber || ''} printed`,
+                            actorName: selectedOrder.captainName || 'Staff',
+                            timestamp: selectedOrder.billPrintedAt || selectedOrder.updatedAt || selectedOrder.createdAt,
+                          }]
+                        : []),
+                      ...(String(selectedOrder.status || '').toUpperCase() === 'COMPLETED'
+                        ? [{
+                            action: 'SETTLED',
+                            message: 'Order settled / completed',
+                            actorName: selectedOrder.captainName || 'Staff',
+                            timestamp: selectedOrder.updatedAt || selectedOrder.createdAt,
+                          }]
+                        : []),
+                      ...(String(selectedOrder.status || '').toUpperCase() === 'CANCELLED'
+                        ? [{
+                            action: 'CANCELLED',
+                            message: 'Order cancelled',
+                            reason: selectedOrder.cancelReason,
+                            actorName: selectedOrder.cancelledBy || 'Admin',
+                            actorRole: selectedOrder.cancelledByRole,
+                            timestamp: selectedOrder.cancelledAt || selectedOrder.updatedAt || selectedOrder.createdAt,
+                          }]
+                        : []),
+                    ];
+                return (
+                  <View className="bg-slate-900 p-5 rounded-3xl border border-slate-800 shadow-sm mb-4">
+                    <View className="flex-row items-center justify-between mb-3">
+                      <Text className="text-[10px] text-indigo-300 font-black uppercase tracking-wider">
+                        Complete Order Audit Log ({rawAudit.length})
+                      </Text>
+                      <History size={13} color="#818CF8" />
+                    </View>
+                    {rawAudit.map((entry: any, idx: number) => (
+                      <View key={idx} className="py-2.5 border-b border-slate-800/80 last:border-b-0">
+                        <View className="flex-row items-center justify-between mb-0.5">
+                          <Text className="text-indigo-300 text-[10px] font-black uppercase tracking-wider">
+                            {entry.action || 'EVENT'}
+                          </Text>
+                          <Text className="text-slate-500 text-[10px] font-medium">
+                            {formatOrderDate(entry.timestamp)}
+                          </Text>
+                        </View>
+                        <Text className="text-slate-200 text-xs font-semibold">{entry.message}</Text>
+                        {entry.reason ? (
+                          <Text className="text-rose-300 text-[11px] mt-0.5">Reason: {entry.reason}</Text>
+                        ) : null}
+                        <Text className="text-slate-400 text-[10px] mt-0.5">
+                          Actor: {entry.actorName || 'Staff'}{entry.actorRole ? ` (${entry.actorRole})` : ''}
+                        </Text>
                       </View>
                     ))}
                   </View>
-                )}
-              </View>
+                );
+              })()}
 
-              {/* Order Lifecycle Actions: Food Ready / Complete & Cancel */}
-              {(selectedOrder.status === 'RUNNING' || selectedOrder.status === 'running') && (
+              {/* Order Lifecycle Actions: Food Ready / Complete & Admin-only Cancel */}
+              {((selectedOrder.status === 'RUNNING' || selectedOrder.status === 'running') || (isClientAdmin && String(selectedOrder.status || '').toUpperCase() !== 'CANCELLED')) && (
                 <View className="mb-3 space-y-2">
-                  <TouchableOpacity
-                    onPress={() => handleMarkFoodReady(selectedOrder)}
-                    className="w-full bg-emerald-600 active:bg-emerald-700 py-3.5 rounded-2xl flex-row items-center justify-center shadow-lg shadow-emerald-600/30"
-                  >
-                    <CheckCircle2 size={18} color="white" />
-                    <Text className="text-white font-black text-sm ml-2">
-                      {selectedOrder.orderType?.includes('ONLINE') ? '✅ Food Ready • Hand to Rider' : '✅ Mark Order Complete'}
-                    </Text>
-                  </TouchableOpacity>
+                  {(selectedOrder.status === 'RUNNING' || selectedOrder.status === 'running') && (
+                    <TouchableOpacity
+                      onPress={() => handleMarkFoodReady(selectedOrder)}
+                      className="w-full bg-emerald-600 active:bg-emerald-700 py-3.5 rounded-2xl flex-row items-center justify-center shadow-lg shadow-emerald-600/30"
+                    >
+                      <CheckCircle2 size={18} color="white" />
+                      <Text className="text-white font-black text-sm ml-2">
+                        {selectedOrder.orderType?.includes('ONLINE') ? '✅ Food Ready • Hand to Rider' : '✅ Mark Order Complete'}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
 
-                  <TouchableOpacity
-                    onPress={() => handleCancelOrder(selectedOrder)}
-                    className="w-full bg-rose-500/15 border border-rose-500/30 active:bg-rose-500/25 py-2.5 rounded-2xl flex-row items-center justify-center"
-                  >
-                    <XCircle size={15} color="#FB7185" />
-                    <Text className="text-rose-300 font-bold text-xs ml-1.5">
-                      {selectedOrder.orderType?.includes('ONLINE') ? 'Cancel Online Order' : 'Cancel Order'}
-                    </Text>
-                  </TouchableOpacity>
+                  {isClientAdmin && String(selectedOrder.status || '').toUpperCase() !== 'CANCELLED' && (
+                    <TouchableOpacity
+                      onPress={() => handleCancelOrder(selectedOrder)}
+                      className="w-full bg-rose-500/15 border border-rose-500/30 active:bg-rose-500/25 py-2.5 rounded-2xl flex-row items-center justify-center"
+                    >
+                      <XCircle size={15} color="#FB7185" />
+                      <Text className="text-rose-300 font-bold text-xs ml-1.5">
+                        {selectedOrder.orderType?.includes('ONLINE') ? 'Cancel Online Order (Admin)' : 'Cancel Order (Admin)'}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
               )}
 
@@ -1925,12 +2150,14 @@ export const RunningOrdersScreen = () => {
       {/* Vasudha Order Summary Excel Download Modal */}
       {isDownloadModalOpen && (
         <OrderSummaryDownloadModal
-        isVisible={isDownloadModalOpen}
-        onClose={() => setDownloadModalOpen(false)}
-        orders={orders}
-        tenantName={tenant?.businessName || tenant?.displayName || 'Vasudha Restaurant'}
-        locationName={locations.find(l => l.id === selectedLocationId)?.name || 'All Branches'}
-      />
+          isVisible={isDownloadModalOpen}
+          onClose={() => setDownloadModalOpen(false)}
+          orders={orders}
+          tenantName={tenant?.businessName || tenant?.displayName || 'Vasudha Restaurant'}
+          locationName={locations.find(l => l.id === selectedLocationId)?.name || 'All Branches'}
+          locationId={selectedLocationId}
+          locations={locations}
+        />
       )}
 
       {/* Item Sales Frequency & Quantity Breakdown Modal */}
@@ -2109,81 +2336,24 @@ export const RunningOrdersScreen = () => {
         </Modal>
       )}
 
-      {/* Delete Order Confirmation Modal (Windows & Mobile universal) */}
-      {orderToDelete && (
-        <Modal transparent animationType="fade" visible={true} onRequestClose={() => { if (!isDeletingOrder) setOrderToDelete(null); }}>
-          <View className="flex-1 bg-black/80 items-center justify-center p-4">
-            <View className="bg-slate-900 border border-slate-800 p-6 rounded-3xl w-full max-w-sm">
-              <View className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 items-center justify-center mb-4 self-center">
-                <Trash2 size={24} color="#F43F5E" />
-              </View>
-              <Text className="text-white text-lg font-bold text-center mb-2">Delete Order</Text>
-              <Text className="text-slate-400 text-xs text-center leading-relaxed mb-6">
-                Are you sure you want to permanently delete Order #{orderToDelete.kotNo}? This action cannot be undone.
-              </Text>
-              <View className="flex-row gap-3">
-                <TouchableOpacity
-                  onPress={() => setOrderToDelete(null)}
-                  disabled={isDeletingOrder}
-                  className="flex-1 py-3 bg-slate-800 rounded-2xl items-center justify-center active:bg-slate-700"
-                >
-                  <Text className="text-slate-300 font-bold text-sm">Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={executeDeleteOrder}
-                  disabled={isDeletingOrder}
-                  className="flex-1 py-3 bg-rose-600 rounded-2xl items-center justify-center active:bg-rose-700"
-                >
-                  {isDeletingOrder ? (
-                    <ActivityIndicator size="small" color="white" />
-                  ) : (
-                    <Text className="text-white font-bold text-sm">Delete</Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        </Modal>
-      )}
-
-      {/* Cancel Order Confirmation Modal (Windows & Mobile universal) */}
-      {orderToCancel && (
-        <Modal transparent animationType="fade" visible={true} onRequestClose={() => { if (!isCancellingOrder) setOrderToCancel(null); }}>
-          <View className="flex-1 bg-black/80 items-center justify-center p-4">
-            <View className="bg-slate-900 border border-slate-800 p-6 rounded-3xl w-full max-w-sm">
-              <View className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 items-center justify-center mb-4 self-center">
-                <XCircle size={24} color="#FB7185" />
-              </View>
-              <Text className="text-white text-lg font-bold text-center mb-2">Cancel Order</Text>
-              <Text className="text-slate-400 text-xs text-center leading-relaxed mb-6">
-                {orderToCancel.orderType?.includes('ONLINE')
-                  ? `Are you sure you want to cancel this ${orderToCancel.aggregatorPlatform || 'Online'} order?\n\nNotice: Please also cancel this order in your merchant app so the customer receives their refund.`
-                  : `Are you sure you want to cancel Order #${orderToCancel.kotNo}? The table will be cleared and marked available.`}
-              </Text>
-              <View className="flex-row gap-3">
-                <TouchableOpacity
-                  onPress={() => setOrderToCancel(null)}
-                  disabled={isCancellingOrder}
-                  className="flex-1 py-3 bg-slate-800 rounded-2xl items-center justify-center active:bg-slate-700"
-                >
-                  <Text className="text-slate-300 font-bold text-sm">No, Keep</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={executeCancelOrder}
-                  disabled={isCancellingOrder}
-                  className="flex-1 py-3 bg-rose-600 rounded-2xl items-center justify-center active:bg-rose-700"
-                >
-                  {isCancellingOrder ? (
-                    <ActivityIndicator size="small" color="white" />
-                  ) : (
-                    <Text className="text-white font-bold text-sm">Yes, Cancel</Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        </Modal>
-      )}
+      {/* Mandatory Reason Cancel Order Modal (Admin only) */}
+      <ReasonPromptModal
+        visible={!!orderToCancel}
+        title={orderToCancel?.orderType?.includes('ONLINE') ? 'Cancel Online Order' : 'Cancel Order'}
+        subtitle={
+          orderToCancel
+            ? orderToCancel.orderType?.includes('ONLINE')
+              ? `${orderToCancel.aggregatorPlatform || 'Online'} #${orderToCancel.aggregatorOrderId || orderToCancel.kotNo} — Remains in Orders History as CANCELLED and excluded from revenue totals.`
+              : `Order #${orderToCancel.orderNumber || orderToCancel.kotNo} will stay in Orders History as CANCELLED and be excluded from bill/revenue totals.`
+            : undefined
+        }
+        confirmLabel="Confirm Cancellation"
+        presets={['Customer cancelled', 'Wrong order punched', 'Duplicate bill', 'Kitchen unavailable', 'Payment issue']}
+        isDark={true}
+        isSubmitting={isCancellingOrder}
+        onCancel={() => { if (!isCancellingOrder) setOrderToCancel(null); }}
+        onConfirm={(reason) => executeCancelOrder(reason)}
+      />
     </SafeAreaView>
   );
 };

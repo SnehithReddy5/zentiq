@@ -22,8 +22,11 @@ import { useTenantStore } from '../../store/tenant.store';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { printerService } from '../../services/printer/printer.service';
 import { ESCPOSService } from '../../services/printer/escpos.service';
+import { arrayUnion } from 'firebase/firestore';
 import { DBServices } from '../../services/firebase/db';
 import { Button } from '../../components/common/Button';
+import { ReasonPromptModal } from '../../components/common/ReasonPromptModal';
+import { isManagerOrAdminRole } from '../../utils/rbac';
 import { Routes } from '../../constants/routes';
 import { MenuItem, MenuItemVariant, getItemInteractionType } from '../../types/menu.types';
 import { SelectedCustomizationOption } from '../../types/order.types';
@@ -84,23 +87,17 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
   const { themeMode } = useThemeStore();
   const isDark = themeMode === 'dark';
 
-  // Role check: Only Admin and Manager are allowed to edit items once bill has been printed
-  const isManagerOrAdmin = Boolean(
-    !user?.role ||
-    [
-      'ADMIN',
-      'admin',
-      'CLIENT_ADMIN',
-      'TENANT_SUPER_ADMIN',
-      'PLATFORM_ADMIN',
-      'MANAGER',
-      'manager',
-      'BILLER',
-      'biller',
-      'CASHIER',
-      'cashier',
-    ].includes(user.role)
-  );
+  // Role check: Only Manager and Admin are allowed to remove items from active/printed orders
+  const isManagerOrAdmin = isManagerOrAdminRole(user?.role);
+
+  const [pendingRemoval, setPendingRemoval] = useState<{
+    itemId: string;
+    itemName: string;
+    currentQty: number;
+    variantId?: string | null;
+    customizationKey?: string | null;
+    mode: 'DECREMENT' | 'REMOVE';
+  } | null>(null);
 
   const currentTable = useMemo(() => {
     return tables.find((t: any) => Number(t.tableNo) === Number(tableNo));
@@ -219,6 +216,11 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
     const hasSentKitchenItems = cartItems.some(i => (i.sentQty || 0) > 0);
     const hasUnsentDraftItems = unsentItems.length > 0;
 
+    if ((tableNo !== 0 && (hasSentKitchenItems || Boolean(runningOrder) || isBillPrinted)) && !isManagerOrAdmin) {
+      toast.warning('Only Manager or Admin can remove items or cancel an active table order.', 'Authorization Required');
+      return;
+    }
+
     if (tableNo !== 0 && hasSentKitchenItems) {
       if (hasUnsentDraftItems) {
         confirmDialog({
@@ -316,6 +318,13 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                 status: 'RUNNING',
                 billPrinted: false,
                 billNo: null,
+                auditLog: arrayUnion({
+                  action: 'KOT_SENT',
+                  message: `KOT #${kotNo} dispatched (${totalCount} item${totalCount === 1 ? '' : 's'})`,
+                  actorName: user?.name || 'Staff',
+                  actorRole: user?.role || undefined,
+                  timestamp: new Date().toISOString(),
+                }),
                 updatedAt: new Date(),
               },
               tenant?.id,
@@ -325,6 +334,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
               DBServices.updateTableBillPrinted(tableNo, false, undefined, tenant?.id, activeLocationId || undefined).catch(() => { });
             }
           } else if (tableNo !== 0) {
+            const nowIso = new Date().toISOString();
             await DBServices.createOrder({
               kotNo,
               orderNumber: kotNo,
@@ -335,6 +345,15 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
               status: 'RUNNING',
               paymentStatus: 'UNPAID',
               items: cartItems.map(i => ({ ...i, sentQty: i.qty })),
+              auditLog: [
+                {
+                  action: 'CREATED',
+                  message: `Order created & KOT #${kotNo} sent (${cartItems.reduce((s, i) => s + i.qty, 0)} items)`,
+                  actorName: user?.name || 'Staff',
+                  actorRole: user?.role || undefined,
+                  timestamp: nowIso,
+                },
+              ],
               subtotal: cartItems.reduce((s, i) => s + i.price * i.qty, 0),
               tax: 0,
               totalAmount: cartItems.reduce((s, i) => s + i.price * i.qty, 0),
@@ -489,24 +508,79 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
     updateQuantity(tableNo, cItem.itemId, cItem.qty + 1, cItem.variantId || cItem.variantName);
   };
 
-  const handleDecrementCartItem = (cItem: any) => {
-    if (!checkCanEditCart()) return;
-    if (cItem.qty > 1) {
+  const requestGuardedDecrement = (
+    itemId: string,
+    itemName: string,
+    currentQty: number,
+    sentQty: number,
+    variantId?: string | null,
+    customizationKey?: string | null
+  ) => {
+    const isProtectedOrderItem = Boolean(runningOrder) || isBillPrinted || sentQty > 0;
+    const isReducingConfirmedQty = currentQty <= sentQty || Boolean(runningOrder) || isBillPrinted;
+
+    if (isProtectedOrderItem && isReducingConfirmedQty) {
+      if (!isManagerOrAdmin) {
+        toast.warning('Only Manager or Admin can remove or reduce items on an active order.', 'Authorization Required');
+        return;
+      }
+      setPendingRemoval({
+        itemId,
+        itemName,
+        currentQty,
+        variantId,
+        customizationKey,
+        mode: currentQty > 1 ? 'DECREMENT' : 'REMOVE',
+      });
+      return;
+    }
+
+    if (currentQty > 1) {
+      updateQuantity(tableNo, itemId, currentQty - 1, variantId, customizationKey);
+    } else {
+      removeItem(tableNo, itemId, variantId, customizationKey);
+    }
+  };
+
+  const executePendingItemRemoval = (reason: string) => {
+    if (!pendingRemoval) return;
+    const auditCtx = {
+      reason,
+      actorName: user?.name || 'Manager',
+      actorRole: user?.role || 'MANAGER',
+      stage: isBillPrinted ? ('POST_PRINT' as const) : ('PRE_PRINT' as const),
+    };
+    if (pendingRemoval.mode === 'DECREMENT' && pendingRemoval.currentQty > 1) {
       updateQuantity(
         tableNo,
-        cItem.itemId,
-        cItem.qty - 1,
-        cItem.variantId || cItem.variantName,
-        cItem.customizationKey
+        pendingRemoval.itemId,
+        pendingRemoval.currentQty - 1,
+        pendingRemoval.variantId,
+        pendingRemoval.customizationKey,
+        auditCtx
       );
     } else {
       removeItem(
         tableNo,
-        cItem.itemId,
-        cItem.variantId || cItem.variantName,
-        cItem.customizationKey
+        pendingRemoval.itemId,
+        pendingRemoval.variantId,
+        pendingRemoval.customizationKey,
+        auditCtx
       );
     }
+    setPendingRemoval(null);
+  };
+
+  const handleDecrementCartItem = (cItem: any) => {
+    if (!checkCanEditCart()) return;
+    requestGuardedDecrement(
+      cItem.itemId,
+      cItem.itemName,
+      cItem.qty,
+      cItem.sentQty || 0,
+      cItem.variantId || cItem.variantName,
+      cItem.customizationKey
+    );
   };
 
   const handleCardPress = useCallback((item: MenuItem) => {
@@ -527,12 +601,16 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
 
   const handleDecrementCardItem = useCallback((item: MenuItem, currentQty: number) => {
     if (!checkCanEditCart()) return;
-    if (currentQty > 1) {
-      updateQuantity(tableNo, item.id, currentQty - 1);
-    } else {
-      removeItem(tableNo, item.id);
-    }
-  }, [checkCanEditCart, tableNo, updateQuantity, removeItem]);
+    const matched = cartItems.find(c => c.itemId === item.id || (c as any).baseItemId === item.id);
+    requestGuardedDecrement(
+      matched?.itemId || item.id,
+      matched?.itemName || item.name,
+      currentQty,
+      matched?.sentQty || 0,
+      matched?.variantId || matched?.variantName,
+      matched?.customizationKey
+    );
+  }, [checkCanEditCart, cartItems, runningOrder, isBillPrinted, isManagerOrAdmin, tableNo, updateQuantity, removeItem]);
 
   const handleVariantAddToCart = useCallback((variant: MenuItemVariant, qty: number) => {
     if (!selectedItemForVariants || !checkCanEditCart()) return;
@@ -658,16 +736,14 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
   // Persistent Right Panel for Tablets & iPad POS (Responsive ~32% Width)
   const renderSplitCartPanel = () => (
     <View
-      className={`h-full w-full border-l p-4 flex-col justify-between shadow-2xl ${
-        isDark ? 'bg-[#0F172A] border-slate-800' : 'bg-white border-slate-200'
-      }`}
+      className={`h-full w-full border-l p-4 flex-col justify-between shadow-2xl ${isDark ? 'bg-[#0F172A] border-slate-800' : 'bg-white border-slate-200'
+        }`}
     >
       <View className="flex-1">
         {/* Cart Header */}
         <View
-          className={`flex-row items-center justify-between pb-3 border-b ${
-            isDark ? 'border-slate-800' : 'border-slate-200'
-          }`}
+          className={`flex-row items-center justify-between pb-3 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'
+            }`}
         >
           <View className="flex-row items-center gap-2">
             <View className="p-1.5 rounded-lg bg-[#5D3FD3]/20">
@@ -679,8 +755,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                   ? orderType === 'PICKUP'
                     ? 'Pick Up Cart'
                     : orderType === 'COUNTER'
-                    ? 'Counter Cart'
-                    : 'Takeaway Cart'
+                      ? 'Counter Cart'
+                      : 'Takeaway Cart'
                   : `Table ${tableNo} Cart`}
               </Text>
               <Text className="text-slate-400 text-xs">
@@ -719,9 +795,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
           {cartItems.length === 0 ? (
             <View className="py-16 items-center justify-center">
               <View
-                className={`w-14 h-14 rounded-full items-center justify-center mb-2.5 ${
-                  isDark ? 'bg-slate-800/80' : 'bg-slate-100'
-                }`}
+                className={`w-14 h-14 rounded-full items-center justify-center mb-2.5 ${isDark ? 'bg-slate-800/80' : 'bg-slate-100'
+                  }`}
               >
                 <ShoppingBag size={26} color={isDark ? '#64748B' : '#94A3B8'} />
               </View>
@@ -738,16 +813,14 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
               return (
                 <View
                   key={`${item.itemId}_${item.variantId || item.variantName || ''}_${item.customizationKey || ''}_${index}`}
-                  className={`py-3 border-b ${
-                    isDark ? 'border-slate-800/60' : 'border-slate-200'
-                  }`}
+                  className={`py-3 border-b ${isDark ? 'border-slate-800/60' : 'border-slate-200'
+                    }`}
                 >
                   <View className="flex-row items-start justify-between">
                     <View className="flex-1 mr-2">
                       <Text
-                        className={`text-sm font-bold leading-snug ${
-                          isDark ? 'text-white' : 'text-slate-900'
-                        }`}
+                        className={`text-sm font-bold leading-snug ${isDark ? 'text-white' : 'text-slate-900'
+                          }`}
                         numberOfLines={2}
                       >
                         {item.itemName}
@@ -768,16 +841,14 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                           {item.selectedOptions.map((opt, oIdx) => (
                             <View
                               key={oIdx}
-                              className={`px-1.5 py-0.5 rounded border ${
-                                isDark
+                              className={`px-1.5 py-0.5 rounded border ${isDark
                                   ? 'bg-purple-950/60 border-purple-500/30'
                                   : 'bg-purple-50 border-purple-200'
-                              }`}
+                                }`}
                             >
                               <Text
-                                className={`text-[10px] font-semibold ${
-                                  isDark ? 'text-purple-300' : 'text-purple-700'
-                                }`}
+                                className={`text-[10px] font-semibold ${isDark ? 'text-purple-300' : 'text-purple-700'
+                                  }`}
                               >
                                 +{opt.optionName}
                                 {opt.price > 0 ? ` (₹${opt.price})` : ''}
@@ -803,42 +874,21 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
 
                     {/* Smooth Capsule Quantity Stepper */}
                     <View
-                      className={`flex-row items-center rounded-full px-1 py-0.5 border shadow-sm ${
-                        isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'
-                      }`}
+                      className={`flex-row items-center rounded-full px-1 py-0.5 border shadow-sm ${isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'
+                        }`}
                     >
                       <TouchableOpacity
-                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full items-center justify-center active:opacity-75 ${
-                          isDark ? 'bg-slate-800' : 'bg-slate-100'
-                        }`}
-                        onPress={() => {
-                          if (!checkCanEditCart()) return;
-                          if (item.qty > 1) {
-                            updateQuantity(
-                              tableNo,
-                              item.itemId,
-                              item.qty - 1,
-                              item.variantId || item.variantName,
-                              item.customizationKey
-                            );
-                          } else {
-                            removeItem(
-                              tableNo,
-                              item.itemId,
-                              item.variantId || item.variantName,
-                              item.customizationKey
-                            );
-                          }
-                        }}
+                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full items-center justify-center active:opacity-75 ${isDark ? 'bg-slate-800' : 'bg-slate-100'
+                          }`}
+                        onPress={() => handleDecrementCartItem(item)}
                         hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                       >
                         <Minus size={12} color={isDark ? '#CBD5E1' : '#475569'} strokeWidth={2.5} />
                       </TouchableOpacity>
 
                       <Text
-                        className={`w-6 sm:w-7 text-center font-black text-xs sm:text-sm ${
-                          isDark ? 'text-white' : 'text-slate-900'
-                        }`}
+                        className={`w-6 sm:w-7 text-center font-black text-xs sm:text-sm ${isDark ? 'text-white' : 'text-slate-900'
+                          }`}
                       >
                         {item.qty}
                       </Text>
@@ -901,17 +951,15 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
 
       {/* Header */}
       <View
-        className={`flex-row items-center justify-between px-3 sm:px-4 py-2.5 sm:py-3 border-b ${
-          isDark ? 'bg-[#111827] border-slate-800' : 'bg-white border-slate-200'
-        }`}
+        className={`flex-row items-center justify-between px-3 sm:px-4 py-2.5 sm:py-3 border-b ${isDark ? 'bg-[#111827] border-slate-800' : 'bg-white border-slate-200'
+          }`}
       >
         <View className="flex-row items-center flex-1 min-w-0 mr-2">
           {isDirect ? (
             <TouchableOpacity
               onPress={() => setSidebarOpen(true)}
-              className={`p-2 rounded-xl border mr-2.5 active:opacity-80 shrink-0 ${
-                isDark ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-300'
-              }`}
+              className={`p-2 rounded-xl border mr-2.5 active:opacity-80 shrink-0 ${isDark ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-300'
+                }`}
               accessibilityLabel="Open Navigation Menu"
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
@@ -926,9 +974,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                   navigation.navigate(Routes.HOME);
                 }
               }}
-              className={`p-2 rounded-xl border mr-2.5 active:opacity-80 shrink-0 ${
-                isDark ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-300'
-              }`}
+              className={`p-2 rounded-xl border mr-2.5 active:opacity-80 shrink-0 ${isDark ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-300'
+                }`}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
               <ArrowLeft size={18} color={isDark ? '#CBD5E1' : '#475569'} />
@@ -980,9 +1027,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
           {isDirect && (
             <TouchableOpacity
               onPress={() => navigation.navigate(Routes.ORDERS)}
-              className={`hidden md:flex flex-row items-center border px-3 py-1.5 rounded-xl active:opacity-80 ${
-                isDark ? 'bg-slate-800/80 border-slate-700' : 'bg-slate-100 border-slate-300'
-              }`}
+              className={`hidden md:flex flex-row items-center border px-3 py-1.5 rounded-xl active:opacity-80 ${isDark ? 'bg-slate-800/80 border-slate-700' : 'bg-slate-100 border-slate-300'
+                }`}
             >
               <Receipt size={14} color={isDark ? '#CBD5E1' : '#475569'} />
               <Text className={`text-xs font-bold ml-1.5 ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
@@ -995,21 +1041,19 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
           {!isSplitView && (
             <TouchableOpacity
               onPress={() => setIsCartModalOpen(true)}
-              className={`px-2.5 py-1.5 rounded-xl flex-row items-center border shadow-sm active:opacity-80 ${
-                cartItemCount > 0
+              className={`px-2.5 py-1.5 rounded-xl flex-row items-center border shadow-sm active:opacity-80 ${cartItemCount > 0
                   ? 'bg-[#5D3FD3] border-purple-400 shadow-purple-500/30'
                   : isDark
-                  ? 'bg-slate-800 border-slate-700'
-                  : 'bg-slate-100 border-slate-300'
-              }`}
+                    ? 'bg-slate-800 border-slate-700'
+                    : 'bg-slate-100 border-slate-300'
+                }`}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityLabel="View Cart"
             >
               <ShoppingBag size={15} color={cartItemCount > 0 ? '#FFFFFF' : (isDark ? '#94A3B8' : '#64748B')} />
               <Text
-                className={`font-black text-xs ml-1 ${
-                  cartItemCount > 0 ? 'text-white' : (isDark ? 'text-slate-300' : 'text-slate-700')
-                }`}
+                className={`font-black text-xs ml-1 ${cartItemCount > 0 ? 'text-white' : (isDark ? 'text-slate-300' : 'text-slate-700')
+                  }`}
               >
                 {cartItemCount > 0 ? `${cartItemCount}` : 'Cart'}
               </Text>
@@ -1024,14 +1068,12 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
         <View style={{ flex: isSplitView ? 68 : 100 }}>
           {/* Search Bar & View Mode Toggle (Grid vs Lines) + Food Photos Toggle */}
           <View
-            className={`px-4 py-2.5 flex-row items-center gap-2 ${
-              isDark ? 'bg-[#090D1A]' : 'bg-slate-50'
-            }`}
+            className={`px-4 py-2.5 flex-row items-center gap-2 ${isDark ? 'bg-[#090D1A]' : 'bg-slate-50'
+              }`}
           >
             <View
-              className={`flex-1 flex-row items-center border rounded-xl px-3 py-1.5 ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-300'
-              }`}
+              className={`flex-1 flex-row items-center border rounded-xl px-3 py-1.5 ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-300'
+                }`}
             >
               <Search size={16} color={isDark ? '#64748B' : '#94A3B8'} />
               <TextInput
@@ -1046,20 +1088,18 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
             {/* Food Photos Toggle Button (Quick Sale & Menu Touchscreens) */}
             <TouchableOpacity
               onPress={() => setShowImages(!showImages)}
-              className={`flex-row items-center border rounded-xl px-2.5 py-1.5 gap-1.5 active:opacity-80 ${
-                showImages
+              className={`flex-row items-center border rounded-xl px-2.5 py-1.5 gap-1.5 active:opacity-80 ${showImages
                   ? 'bg-pink-600/20 border-pink-500/40 shadow-xs'
                   : isDark
-                  ? 'bg-slate-900 border-slate-800'
-                  : 'bg-white border-slate-300'
-              }`}
+                    ? 'bg-slate-900 border-slate-800'
+                    : 'bg-white border-slate-300'
+                }`}
               accessibilityLabel="Toggle Food Photos"
             >
               <Sparkles size={13} color={showImages ? '#EC4899' : (isDark ? '#94A3B8' : '#64748B')} />
               <Text
-                className={`text-[11px] font-bold ${
-                  showImages ? 'text-pink-400 font-black' : (isDark ? 'text-slate-400' : 'text-slate-600')
-                }`}
+                className={`text-[11px] font-bold ${showImages ? 'text-pink-400 font-black' : (isDark ? 'text-slate-400' : 'text-slate-600')
+                  }`}
               >
                 {showImages ? 'Photos ON' : 'Photos'}
               </Text>
@@ -1067,22 +1107,19 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
 
             {/* View Mode Toggle */}
             <View
-              className={`flex-row items-center border rounded-xl p-0.5 ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-300'
-              }`}
+              className={`flex-row items-center border rounded-xl p-0.5 ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-300'
+                }`}
             >
               <TouchableOpacity
                 onPress={() => handleSetViewMode('grid')}
-                className={`px-2.5 py-1.5 rounded-lg flex-row items-center gap-1.5 ${
-                  viewMode === 'grid' ? 'bg-[#5D3FD3]' : 'bg-transparent'
-                }`}
+                className={`px-2.5 py-1.5 rounded-lg flex-row items-center gap-1.5 ${viewMode === 'grid' ? 'bg-[#5D3FD3]' : 'bg-transparent'
+                  }`}
                 accessibilityLabel="Grid View"
               >
                 <LayoutGrid size={13} color={viewMode === 'grid' ? '#FFFFFF' : (isDark ? '#94A3B8' : '#64748B')} />
                 <Text
-                  className={`text-[11px] font-bold ${
-                    viewMode === 'grid' ? 'text-white' : (isDark ? 'text-slate-400' : 'text-slate-600')
-                  }`}
+                  className={`text-[11px] font-bold ${viewMode === 'grid' ? 'text-white' : (isDark ? 'text-slate-400' : 'text-slate-600')
+                    }`}
                 >
                   Grid
                 </Text>
@@ -1090,16 +1127,14 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
 
               <TouchableOpacity
                 onPress={() => handleSetViewMode('lines')}
-                className={`px-2.5 py-1.5 rounded-lg flex-row items-center gap-1.5 ${
-                  viewMode === 'lines' ? 'bg-[#5D3FD3]' : 'bg-transparent'
-                }`}
+                className={`px-2.5 py-1.5 rounded-lg flex-row items-center gap-1.5 ${viewMode === 'lines' ? 'bg-[#5D3FD3]' : 'bg-transparent'
+                  }`}
                 accessibilityLabel="Lines View"
               >
                 <List size={13} color={viewMode === 'lines' ? '#FFFFFF' : (isDark ? '#94A3B8' : '#64748B')} />
                 <Text
-                  className={`text-[11px] font-bold ${
-                    viewMode === 'lines' ? 'text-white' : (isDark ? 'text-slate-400' : 'text-slate-600')
-                  }`}
+                  className={`text-[11px] font-bold ${viewMode === 'lines' ? 'text-white' : (isDark ? 'text-slate-400' : 'text-slate-600')
+                    }`}
                 >
                   Lines
                 </Text>
@@ -1109,9 +1144,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
 
           {/* Sub-menu Horizontal Category Bar with Favorites */}
           <View
-            className={`py-2 px-1 sm:px-2 border-b shadow-sm flex-row items-center ${
-              isDark ? 'bg-[#0B101E] border-slate-800/80' : 'bg-white border-slate-200'
-            }`}
+            className={`py-2 px-1 sm:px-2 border-b shadow-sm flex-row items-center ${isDark ? 'bg-[#0B101E] border-slate-800/80' : 'bg-white border-slate-200'
+              }`}
           >
             {/* Scroll Left Button (Mouse / Touchpad / Desktop Quick Navigation) */}
             <TouchableOpacity
@@ -1119,11 +1153,10 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                 categoryScrollOffset.current = Math.max(0, categoryScrollOffset.current - 240);
                 categoryScrollRef.current?.scrollTo({ x: categoryScrollOffset.current, animated: true });
               }}
-              className={`p-1.5 sm:p-2 rounded-full mr-1 items-center justify-center border shadow-xs ${
-                isDark
+              className={`p-1.5 sm:p-2 rounded-full mr-1 items-center justify-center border shadow-xs ${isDark
                   ? 'bg-slate-900 border-slate-800 active:bg-slate-800'
                   : 'bg-slate-100 border-slate-200 active:bg-slate-200'
-              }`}
+                }`}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityLabel="Scroll categories left"
             >
@@ -1153,13 +1186,12 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
               <TouchableOpacity
                 style={{ flexShrink: 0 }}
                 onPress={() => setActiveCategory('favorites')}
-                className={`mr-2 px-3.5 py-1.5 rounded-full flex-row items-center border shadow-sm ${
-                  activeCategory === 'favorites'
+                className={`mr-2 px-3.5 py-1.5 rounded-full flex-row items-center border shadow-sm ${activeCategory === 'favorites'
                     ? 'bg-amber-500/25 border-amber-400 shadow-amber-500/20'
                     : isDark
-                    ? 'bg-slate-900 border-slate-800'
-                    : 'bg-slate-100 border-slate-200'
-                }`}
+                      ? 'bg-slate-900 border-slate-800'
+                      : 'bg-slate-100 border-slate-200'
+                  }`}
               >
                 <Star
                   size={13}
@@ -1167,13 +1199,12 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                   fill={activeCategory === 'favorites' ? '#FBBF24' : 'transparent'}
                 />
                 <Text
-                  className={`text-xs ml-1.5 font-black ${
-                    activeCategory === 'favorites'
+                  className={`text-xs ml-1.5 font-black ${activeCategory === 'favorites'
                       ? 'text-amber-400'
                       : isDark
-                      ? 'text-slate-400'
-                      : 'text-slate-600'
-                  }`}
+                        ? 'text-slate-400'
+                        : 'text-slate-600'
+                    }`}
                 >
                   ★ Favorites ({favoriteCount})
                 </Text>
@@ -1183,22 +1214,20 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
               <TouchableOpacity
                 style={{ flexShrink: 0 }}
                 onPress={() => setActiveCategory('all')}
-                className={`mr-2 px-4 py-1.5 rounded-full border shadow-sm ${
-                  activeCategory === 'all'
+                className={`mr-2 px-4 py-1.5 rounded-full border shadow-sm ${activeCategory === 'all'
                     ? 'bg-[#5D3FD3] border-purple-400 shadow-purple-500/30'
                     : isDark
-                    ? 'bg-slate-900 border-slate-800'
-                    : 'bg-slate-100 border-slate-200'
-                }`}
+                      ? 'bg-slate-900 border-slate-800'
+                      : 'bg-slate-100 border-slate-200'
+                  }`}
               >
                 <Text
-                  className={`text-xs font-black ${
-                    activeCategory === 'all'
+                  className={`text-xs font-black ${activeCategory === 'all'
                       ? 'text-white'
                       : isDark
-                      ? 'text-slate-400'
-                      : 'text-slate-600'
-                  }`}
+                        ? 'text-slate-400'
+                        : 'text-slate-600'
+                    }`}
                 >
                   All ({items.length})
                 </Text>
@@ -1213,22 +1242,20 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                     key={cat.id}
                     style={{ flexShrink: 0 }}
                     onPress={() => setActiveCategory(cat.id)}
-                    className={`mr-2 px-3.5 py-1.5 rounded-full border shadow-sm ${
-                      isSelected
+                    className={`mr-2 px-3.5 py-1.5 rounded-full border shadow-sm ${isSelected
                         ? 'bg-[#5D3FD3] border-purple-400 shadow-purple-500/30'
                         : isDark
-                        ? 'bg-slate-900 border-slate-800'
-                        : 'bg-slate-100 border-slate-200'
-                    }`}
+                          ? 'bg-slate-900 border-slate-800'
+                          : 'bg-slate-100 border-slate-200'
+                      }`}
                   >
                     <Text
-                      className={`text-xs ${
-                        isSelected
+                      className={`text-xs ${isSelected
                           ? 'text-white font-black'
                           : isDark
-                          ? 'text-slate-400 font-semibold'
-                          : 'text-slate-600 font-semibold'
-                      }`}
+                            ? 'text-slate-400 font-semibold'
+                            : 'text-slate-600 font-semibold'
+                        }`}
                     >
                       {cat.name} ({count})
                     </Text>
@@ -1243,11 +1270,10 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                 categoryScrollOffset.current += 240;
                 categoryScrollRef.current?.scrollTo({ x: categoryScrollOffset.current, animated: true });
               }}
-              className={`p-1.5 sm:p-2 rounded-full ml-1 items-center justify-center border shadow-xs ${
-                isDark
+              className={`p-1.5 sm:p-2 rounded-full ml-1 items-center justify-center border shadow-xs ${isDark
                   ? 'bg-slate-900 border-slate-800 active:bg-slate-800'
                   : 'bg-slate-100 border-slate-200 active:bg-slate-200'
-              }`}
+                }`}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityLabel="Scroll categories right"
             >
@@ -1328,9 +1354,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
       {/* Mobile Floating Bottom Cart Bar (Direct Navigation to Dedicated Cart) */}
       {!isSplitView && cartItemCount > 0 && (
         <View
-          className={`absolute bottom-0 left-0 right-0 border-t px-4 pt-3 shadow-2xl ${
-            isDark ? 'bg-[#0F172A] border-slate-800' : 'bg-white border-slate-200'
-          }`}
+          className={`absolute bottom-0 left-0 right-0 border-t px-4 pt-3 shadow-2xl ${isDark ? 'bg-[#0F172A] border-slate-800' : 'bg-white border-slate-200'
+            }`}
           style={{ paddingBottom: Math.max(insets.bottom + 8, 20) }}
         >
           {isBillPrinted && (
@@ -1359,9 +1384,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
             </View>
 
             <View
-              className={`flex-row items-baseline gap-1 px-2.5 py-1 rounded-xl border ${
-                isDark ? 'bg-slate-800/90 border-slate-700/60' : 'bg-slate-100 border-slate-300'
-              }`}
+              className={`flex-row items-baseline gap-1 px-2.5 py-1 rounded-xl border ${isDark ? 'bg-slate-800/90 border-slate-700/60' : 'bg-slate-100 border-slate-300'
+                }`}
             >
               <Text className="text-slate-400 text-[10px] uppercase font-bold">Total:</Text>
               <Text className={`font-black text-lg ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>
@@ -1413,9 +1437,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
       >
         <View className="flex-1 justify-end sm:justify-center items-center bg-black/80" style={{ padding: isMobile ? 0 : 16 }}>
           <View
-            className={`w-full max-w-xl shadow-2xl flex-col border ${
-              isDark ? 'bg-[#0F172A] border-slate-800' : 'bg-white border-slate-200'
-            }`}
+            className={`w-full max-w-xl shadow-2xl flex-col border ${isDark ? 'bg-[#0F172A] border-slate-800' : 'bg-white border-slate-200'
+              }`}
             style={{
               height: isMobile ? '92%' : '85%',
               maxHeight: isMobile ? '92%' : 750,
@@ -1428,9 +1451,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
           >
             {/* Cart Modal Header */}
             <View
-              className={`flex-row items-center justify-between p-4 sm:p-5 border-b ${
-                isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-slate-50 border-slate-200'
-              }`}
+              className={`flex-row items-center justify-between p-4 sm:p-5 border-b ${isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-slate-50 border-slate-200'
+                }`}
             >
               <View className="flex-row items-center gap-2.5 flex-1 mr-2">
                 <View className="p-2 rounded-xl bg-[#5D3FD3]/20 border border-purple-500/30">
@@ -1442,8 +1464,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                       ? isDirect
                         ? 'Quick Sale Cart'
                         : orderType === 'PICKUP'
-                        ? 'Pick Up Cart'
-                        : 'Takeaway Cart'
+                          ? 'Pick Up Cart'
+                          : 'Takeaway Cart'
                       : `Table ${tableNo} Cart`}
                   </Text>
                   <Text className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
@@ -1464,9 +1486,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                 )}
                 <TouchableOpacity
                   onPress={() => setIsCartModalOpen(false)}
-                  className={`p-2 rounded-xl border ${
-                    isDark ? 'bg-slate-800 border-slate-700' : 'bg-slate-200 border-slate-300'
-                  }`}
+                  className={`p-2 rounded-xl border ${isDark ? 'bg-slate-800 border-slate-700' : 'bg-slate-200 border-slate-300'
+                    }`}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   accessibilityLabel="Close Cart"
                 >
@@ -1480,9 +1501,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
               {cartItems.length === 0 ? (
                 <View className="py-20 items-center justify-center">
                   <View
-                    className={`w-16 h-16 rounded-full items-center justify-center mb-3 ${
-                      isDark ? 'bg-slate-800/80' : 'bg-slate-100'
-                    }`}
+                    className={`w-16 h-16 rounded-full items-center justify-center mb-3 ${isDark ? 'bg-slate-800/80' : 'bg-slate-100'
+                      }`}
                   >
                     <ShoppingBag size={30} color={isDark ? '#64748B' : '#94A3B8'} />
                   </View>
@@ -1507,9 +1527,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                   return (
                     <View
                       key={`${item.itemId}_${item.variantId || item.variantName || ''}_${item.customizationKey || ''}_${index}`}
-                      className={`p-3.5 rounded-2xl mb-2.5 border ${
-                        isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
-                      }`}
+                      className={`p-3.5 rounded-2xl mb-2.5 border ${isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+                        }`}
                     >
                       <View className="flex-row items-start justify-between">
                         {/* Food Image Thumbnail */}
@@ -1540,9 +1559,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                               {item.selectedOptions.map((opt, oIdx) => (
                                 <View
                                   key={oIdx}
-                                  className={`px-1.5 py-0.5 rounded border ${
-                                    isDark ? 'bg-purple-950/60 border-purple-500/30' : 'bg-purple-50 border-purple-200'
-                                  }`}
+                                  className={`px-1.5 py-0.5 rounded border ${isDark ? 'bg-purple-950/60 border-purple-500/30' : 'bg-purple-50 border-purple-200'
+                                    }`}
                                 >
                                   <Text className={`text-[10px] font-semibold ${isDark ? 'text-purple-300' : 'text-purple-700'}`}>
                                     +{opt.optionName}
@@ -1568,14 +1586,12 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                         {/* Interactive Quantity Stepper */}
                         <View className="items-end gap-1.5 shrink-0">
                           <View
-                            className={`flex-row items-center rounded-full px-1 py-0.5 border shadow-sm ${
-                              isDark ? 'bg-slate-950 border-slate-700' : 'bg-slate-100 border-slate-300'
-                            }`}
+                            className={`flex-row items-center rounded-full px-1 py-0.5 border shadow-sm ${isDark ? 'bg-slate-950 border-slate-700' : 'bg-slate-100 border-slate-300'
+                              }`}
                           >
                             <TouchableOpacity
-                              className={`w-7 h-7 rounded-full items-center justify-center active:opacity-75 ${
-                                isDark ? 'bg-slate-800' : 'bg-white'
-                              }`}
+                              className={`w-7 h-7 rounded-full items-center justify-center active:opacity-75 ${isDark ? 'bg-slate-800' : 'bg-white'
+                                }`}
                               onPress={() => handleDecrementCartItem(item)}
                               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                             >
@@ -1605,9 +1621,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
             {/* Cart Modal Footer: Summary & Checkout Navigation */}
             {cartItems.length > 0 && (
               <View
-                className={`p-4 sm:p-5 border-t ${
-                  isDark ? 'bg-slate-900/95 border-slate-800' : 'bg-slate-50 border-slate-200'
-                }`}
+                className={`p-4 sm:p-5 border-t ${isDark ? 'bg-slate-900/95 border-slate-800' : 'bg-slate-50 border-slate-200'
+                  }`}
                 style={{ paddingBottom: Math.max(insets.bottom + 12, 16) }}
               >
                 <View className="flex-row items-center justify-between mb-3">
@@ -1622,9 +1637,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
 
                   <TouchableOpacity
                     onPress={() => setIsCartModalOpen(false)}
-                    className={`px-3 py-2 rounded-xl border ${
-                      isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-300'
-                    }`}
+                    className={`px-3 py-2 rounded-xl border ${isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-300'
+                      }`}
                   >
                     <Text className={`text-xs font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                       + Add More Items
@@ -1709,6 +1723,21 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
         </Modal>
       )}
 
+      <ReasonPromptModal
+        visible={Boolean(pendingRemoval)}
+        title={pendingRemoval?.mode === 'DECREMENT' && (pendingRemoval?.currentQty || 0) > 1 ? 'Reduce Item Quantity' : 'Remove Item from Order'}
+        subtitle={
+          pendingRemoval
+            ? `${pendingRemoval.itemName} (Current Qty: ${pendingRemoval.currentQty})`
+            : undefined
+        }
+        confirmLabel={pendingRemoval?.mode === 'DECREMENT' && (pendingRemoval?.currentQty || 0) > 1 ? 'Reduce Qty' : 'Remove Item'}
+        placeholder="Why is this item being removed? (e.g. Customer changed mind, Wrong entry...)"
+        presets={['Customer Changed Mind', 'Wrong Entry', 'Out of Stock', 'Quality / Delay Issue']}
+        isDark={isDark}
+        onCancel={() => setPendingRemoval(null)}
+        onConfirm={executePendingItemRemoval}
+      />
     </SafeAreaView>
   );
 };

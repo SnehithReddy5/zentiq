@@ -1,3 +1,4 @@
+import { arrayUnion } from 'firebase/firestore';
 import { CartItem, consolidateCartItems, useCartStore } from '../../store/cart.store';
 import { useMenuStore } from '../../store/menu.store';
 import { useOrderStore } from '../../store/order.store';
@@ -281,11 +282,33 @@ export const printTableBillAction = async ({
     await printerService.printReceiptOrKOT(billBuffer, mainTarget, mainPort, mainType);
 
     if (existingRunningOrder && existingRunningOrder.id) {
+      const printAuditEntry = {
+        action: 'BILL_PRINTED' as const,
+        message: `${isSingleKot ? `Token #${billNo}` : `Bill #${billNo}`} printed`,
+        actorName: staffName,
+        timestamp: new Date().toISOString(),
+      };
       DBServices.updateOrder(existingRunningOrder.id, {
         billPrinted: true,
         billPrintedAt: new Date(),
         billNo,
+        auditLog: arrayUnion(printAuditEntry),
       }, tenantId, existingRunningOrder.locationId || locationId || undefined).catch(() => { });
+      try {
+        const currentOrders = useOrderStore.getState().orders;
+        useOrderStore.setState({
+          orders: currentOrders.map((o: any) =>
+            o.id === existingRunningOrder.id
+              ? {
+                  ...o,
+                  billPrinted: true,
+                  billNo,
+                  auditLog: [...(Array.isArray(o.auditLog) ? o.auditLog : []), printAuditEntry],
+                }
+              : o
+          ),
+        });
+      } catch (_) {}
     }
 
     if (tableNo !== 0) {
@@ -388,6 +411,15 @@ export const settleTableOrderAction = async ({
       timestamp: new Date().toISOString(),
     }));
 
+    const nowIso = new Date().toISOString();
+    const settleAuditEntry = {
+      action: 'SETTLED' as const,
+      message: `Bill #${billNo} settled (₹${cartTotal.toFixed(2)})${discountAmount > 0 ? ` with ₹${discountAmount.toFixed(2)} discount` : ''}`,
+      actorName: user?.name || 'Staff',
+      actorRole: user?.role || undefined,
+      timestamp: nowIso,
+    };
+
     let orderPromise: Promise<any>;
     if (existingRunningOrder && existingRunningOrder.id) {
       orderPromise = DBServices.updateOrderToSettled(
@@ -404,6 +436,7 @@ export const settleTableOrderAction = async ({
           items: cleanedItems,
           orderType,
           tableNo,
+          auditEntry: settleAuditEntry,
         },
         tenantId,
         existingRunningOrder.locationId || locationId || undefined
@@ -420,6 +453,16 @@ export const settleTableOrderAction = async ({
         paymentStatus: 'PAID',
         payments: paymentRows,
         items: cleanedItems,
+        auditLog: [
+          {
+            action: 'CREATED',
+            message: `Order created (${orderType})`,
+            actorName: user?.name || 'Staff',
+            actorRole: user?.role || undefined,
+            timestamp: nowIso,
+          },
+          settleAuditEntry,
+        ],
         discount: discountAmount,
         subtotal,
         tax: totalTax,

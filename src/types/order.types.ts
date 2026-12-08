@@ -39,6 +39,29 @@ export interface OrderItem {
   portionDeduction?: number; // Stock deduction per 1 unit sold (e.g. 0.5 kg)
 }
 
+export interface RemovedOrderItemLog {
+  itemId: string;
+  itemName: string;
+  variantName?: string;
+  removedQty: number;
+  price: number;
+  reason: string;
+  removedBy: string;
+  removedByRole?: string;
+  removedAt: string;
+  stage?: 'PRE_PRINT' | 'POST_PRINT';
+}
+
+export interface OrderAuditEntry {
+  action: 'CREATED' | 'KOT_SENT' | 'BILL_PRINTED' | 'ITEM_REMOVED' | 'ITEM_QTY_REDUCED' | 'DISCOUNT_APPLIED' | 'SETTLED' | 'CANCELLED';
+  message: string;
+  reason?: string;
+  actorName: string;
+  actorRole?: string;
+  timestamp: string;
+  meta?: Record<string, any>;
+}
+
 export interface Order {
   id: string;
   orderNumber?: number;
@@ -56,6 +79,12 @@ export interface Order {
   paymentMethod?: PaymentMethod;
   payments?: OrderPayment[];
   items: OrderItem[];
+  removedItems?: RemovedOrderItemLog[];
+  auditLog?: OrderAuditEntry[];
+  cancelReason?: string;
+  cancelledBy?: string;
+  cancelledByRole?: string;
+  cancelledAt?: any;
   subtotal?: number;
   tax?: number;
   discount?: number;

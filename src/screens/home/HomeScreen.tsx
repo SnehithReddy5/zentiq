@@ -56,6 +56,8 @@ import { DBServices } from '../../services/firebase/db';
 import { printerService } from '../../services/printer/printer.service';
 import { ESCPOSService } from '../../services/printer/escpos.service';
 import { AggregatorParserService } from '../../services/integrations/aggregatorParser.service';
+import { isAdminRole } from '../../utils/rbac';
+import { ReasonPromptModal } from '../../components/common/ReasonPromptModal';
 
 export const HomeScreen = () => {
   const insets = useSafeAreaInsets();
@@ -78,6 +80,8 @@ export const HomeScreen = () => {
   const [isSwiggyOnline, setSwiggyOnline] = useState(true);
   const [selectedAggregator, setSelectedAggregator] = useState<'zomato' | 'swiggy' | null>(null);
   const [isSimulatingAggregator, setIsSimulatingAggregator] = useState(false);
+  const [onlineOrderToCancel, setOnlineOrderToCancel] = useState<{ id: string; displayNo: string } | null>(null);
+  const [isCancellingOnlineOrder, setIsCancellingOnlineOrder] = useState(false);
 
   useEffect(() => {
     if (user?.role === 'KITCHEN' || user?.role === 'KITCHEN_STAFF') {
@@ -92,7 +96,7 @@ export const HomeScreen = () => {
     };
   }, [tenant?.id, activeLocationId, user?.role]);
 
-  const isClientAdmin = user?.role === 'CLIENT_ADMIN' || user?.role === 'ADMIN' || user?.role === 'TENANT_SUPER_ADMIN' || user?.role === 'admin';
+  const isClientAdmin = isAdminRole(user?.role);
   const isManagerOrAbove = isClientAdmin || user?.role === 'PLATFORM_ADMIN' || user?.role === 'MANAGER' || user?.role === 'manager';
   const activeLocation = getActiveLocation();
   const businessTitle = branding?.displayName || branding?.businessName || tenant?.businessName || 'Zentiq POS';
@@ -209,21 +213,34 @@ export const HomeScreen = () => {
   };
 
   const handleCancelOnlineOrder = async (orderId: string, orderDisplayNo: string) => {
-    confirmDialog({
-            title: 'Cancel Online Order',
-            message: `Are you sure you want to cancel order #${orderDisplayNo} ? `,
-      confirmText: 'Yes, Cancel Order',
-      cancelText: 'No',
-      destructive: true,
-      onConfirm: async () => {
-        try {
-          await DBServices.updateOrderStatus(orderId, 'CANCELLED', tenant?.id, activeLocationId || undefined);
-          toast.info(`Order #${ orderDisplayNo } has been cancelled.`);
-        } catch (e: any) {
-          toast.error(e?.message || 'Failed to cancel', 'Error');
-        }
-      },
-    });
+    if (!isClientAdmin) {
+      toast.error('Only Admin can cancel orders.', 'Permission Denied');
+      return;
+    }
+    setOnlineOrderToCancel({ id: orderId, displayNo: orderDisplayNo });
+  };
+
+  const confirmCancelOnlineOrder = async (reason: string) => {
+    if (!onlineOrderToCancel) return;
+    setIsCancellingOnlineOrder(true);
+    try {
+      await DBServices.cancelOrderWithReason(
+        onlineOrderToCancel.id,
+        {
+          reason,
+          cancelledBy: user?.name || 'Admin',
+          cancelledByRole: user?.role || 'ADMIN',
+        },
+        tenant?.id,
+        activeLocationId || undefined
+      );
+      toast.info(`Order #${onlineOrderToCancel.displayNo} has been cancelled.`);
+      setOnlineOrderToCancel(null);
+    } catch (e: any) {
+      toast.error(e?.message || 'Failed to cancel', 'Error');
+    } finally {
+      setIsCancellingOnlineOrder(false);
+    }
   };
 
   const handleSimulateTestOrder = async (platform: 'ZOMATO' | 'SWIGGY') => {
@@ -460,12 +477,14 @@ export const HomeScreen = () => {
                           <Text className="text-white font-bold text-xs ml-1.5">Food Ready / Settle</Text>
                         </TouchableOpacity>
 
-                        <TouchableOpacity
-                          onPress={() => handleCancelOnlineOrder(order.id, orderDisplayNo)}
-                          className="px-3 bg-rose-600/20 border border-rose-500/30 py-2.5 rounded-xl items-center justify-center"
-                        >
-                          <X size={15} color="#F43F5E" />
-                        </TouchableOpacity>
+                        {isClientAdmin && (
+                          <TouchableOpacity
+                            onPress={() => handleCancelOnlineOrder(order.id, orderDisplayNo)}
+                            className="px-3 bg-rose-600/20 border border-rose-500/30 py-2.5 rounded-xl items-center justify-center"
+                          >
+                            <X size={15} color="#F43F5E" />
+                          </TouchableOpacity>
+                        )}
                       </View>
                     </View>
                   );
@@ -560,6 +579,18 @@ export const HomeScreen = () => {
           </View>
         </View>
       </Modal>
+
+      <ReasonPromptModal
+        visible={!!onlineOrderToCancel}
+        title="Cancel Online Order"
+        subtitle={onlineOrderToCancel ? `Order #${onlineOrderToCancel.displayNo} will remain in Orders History as CANCELLED and be excluded from revenue totals.` : undefined}
+        confirmLabel="Cancel Order"
+        presets={['Customer cancelled', 'Kitchen unavailable', 'Duplicate order', 'Wrong order punched']}
+        isDark={isDark}
+        isSubmitting={isCancellingOnlineOrder}
+        onCancel={() => { if (!isCancellingOnlineOrder) setOnlineOrderToCancel(null); }}
+        onConfirm={confirmCancelOnlineOrder}
+      />
     </>
   );
 

@@ -58,7 +58,9 @@ export class WhatsAppReportService {
     const validOrders = orders.filter(o => !isCancelled(o));
 
     const totalOrders = validOrders.length;
-    const totalRevenue = validOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+    const totalDiscount = validOrders.reduce((sum, o) => sum + (Number(o.discount) || 0), 0);
+    const netCollected = validOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+    const totalRevenue = netCollected + totalDiscount;
     const avgOrderValue = totalOrders > 0 ? totalRevenue / totalOrders : 0;
 
     // Payment Breakdown
@@ -148,7 +150,11 @@ export class WhatsAppReportService {
     msg += `⏰ *Generated:* ${formattedTimestamp}\n`;
     msg += `━━━━━━━━━━━━━━━━━━━━━\n\n`;
 
-    msg += `💰 *Total Sales:* ₹${totalRevenue.toFixed(2)}\n`;
+    msg += `💰 *Gross Sales:* ₹${totalRevenue.toFixed(2)}\n`;
+    if (totalDiscount > 0) {
+      msg += `🏷️ *Overall Discount:* -₹${totalDiscount.toFixed(2)}\n`;
+      msg += `💵 *Net Collected:* ₹${netCollected.toFixed(2)}\n`;
+    }
     msg += `🧾 *Completed Orders:* ${totalOrders}\n`;
     msg += `📈 *Avg Order Value:* ₹${avgOrderValue.toFixed(2)}\n\n`;
 

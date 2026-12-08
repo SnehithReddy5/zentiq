@@ -9,6 +9,7 @@ const DEFAULT_LIVE_ORDER_LIMIT = 150;
 export interface ServerOrderStats {
   totalOrdersCount: number;
   totalRevenue: number;
+  totalDiscount: number;
   dineInCount: number;
   pickupCount: number;
   takeawayCount: number;
@@ -72,7 +73,7 @@ export const useOrderStore = create<OrderState>((set, get) => ({
     const fetchColStats = async (colRef: any) => {
       const [
         allAgg,
-        cancelC,
+        cancelAgg,
         todayC,
         dineUpper,
         dineLower,
@@ -84,8 +85,8 @@ export const useOrderStore = create<OrderState>((set, get) => ({
         zomC,
         swigC,
       ] = await Promise.all([
-        getAggregateFromServer(colRef, { c: count(), r: sum('totalAmount') }).catch(() => null),
-        getCountFromServer(query(colRef, where('status', '==', 'CANCELLED'))).catch(() => null),
+        getAggregateFromServer(colRef, { c: count(), r: sum('totalAmount'), d: sum('discount') }).catch(() => null),
+        getAggregateFromServer(query(colRef, where('status', '==', 'CANCELLED')), { c: count(), r: sum('totalAmount'), d: sum('discount') }).catch(() => null),
         getCountFromServer(query(colRef, where('createdAt', '>=', startOfToday))).catch(() => null),
         getCountFromServer(query(colRef, where('orderType', '==', 'DINE_IN'))).catch(() => null),
         getCountFromServer(query(colRef, where('orderType', '==', 'dine-in'))).catch(() => null),
@@ -99,14 +100,18 @@ export const useOrderStore = create<OrderState>((set, get) => ({
       ]);
 
       const rawTotal = Number(allAgg?.data()?.c || 0);
-      const cancelled = Number(cancelC?.data()?.count || 0);
+      const cancelled = Number(cancelAgg?.data()?.c || 0);
       const validTotal = Math.max(0, rawTotal - cancelled);
-      const totalRevenue = Number(allAgg?.data()?.r || 0);
+      const netRevenue = Math.max(0, Number(allAgg?.data()?.r || 0) - Number(cancelAgg?.data()?.r || 0));
+      const totalDiscount = Math.max(0, Number(allAgg?.data()?.d || 0) - Number(cancelAgg?.data()?.d || 0));
+      // Gross revenue does not subtract discount
+      const totalRevenue = netRevenue + totalDiscount;
       const todayCount = Number(todayC?.data()?.count || 0);
 
       return {
         totalOrdersCount: validTotal,
         totalRevenue,
+        totalDiscount,
         todayCount,
         dineInCount: Number(dineUpper?.data()?.count || 0) + Number(dineLower?.data()?.count || 0),
         pickupCount: Number(pickUpper?.data()?.count || 0) + Number(pickLower?.data()?.count || 0),
@@ -124,14 +129,14 @@ export const useOrderStore = create<OrderState>((set, get) => ({
         if (activeLocs.length === 0) {
           set({
             totalOrdersCount: 0,
-            serverStats: { totalOrdersCount: 0, totalRevenue: 0, dineInCount: 0, pickupCount: 0, takeawayCount: 0, counterCount: 0, onlineCount: 0 },
+            serverStats: { totalOrdersCount: 0, totalRevenue: 0, totalDiscount: 0, dineInCount: 0, pickupCount: 0, takeawayCount: 0, counterCount: 0, onlineCount: 0 },
           });
           return 0;
         }
         const perLoc = await Promise.all(
           activeLocs.map(loc =>
             fetchColStats(collection(db, 'tenants', tenant.id, 'locations', loc.id, 'orders')).catch(() => ({
-              totalOrdersCount: 0, totalRevenue: 0, todayCount: 0,
+              totalOrdersCount: 0, totalRevenue: 0, totalDiscount: 0, todayCount: 0,
               dineInCount: 0, pickupCount: 0, takeawayCount: 0, counterCount: 0, onlineCount: 0,
             }))
           )
@@ -140,6 +145,7 @@ export const useOrderStore = create<OrderState>((set, get) => ({
           (acc, cur) => ({
             totalOrdersCount: acc.totalOrdersCount + cur.totalOrdersCount,
             totalRevenue: acc.totalRevenue + cur.totalRevenue,
+            totalDiscount: acc.totalDiscount + cur.totalDiscount,
             todayCount: acc.todayCount + cur.todayCount,
             dineInCount: acc.dineInCount + cur.dineInCount,
             pickupCount: acc.pickupCount + cur.pickupCount,
@@ -147,7 +153,7 @@ export const useOrderStore = create<OrderState>((set, get) => ({
             counterCount: acc.counterCount + cur.counterCount,
             onlineCount: acc.onlineCount + cur.onlineCount,
           }),
-          { totalOrdersCount: 0, totalRevenue: 0, todayCount: 0, dineInCount: 0, pickupCount: 0, takeawayCount: 0, counterCount: 0, onlineCount: 0 }
+          { totalOrdersCount: 0, totalRevenue: 0, totalDiscount: 0, todayCount: 0, dineInCount: 0, pickupCount: 0, takeawayCount: 0, counterCount: 0, onlineCount: 0 }
         );
       } else {
         const effectiveLocId = targetLocId || (locations.length > 0 ? locations[0].id : null);

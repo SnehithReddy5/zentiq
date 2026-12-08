@@ -12,6 +12,7 @@ import { useAuthStore } from '../../store/auth.store';
 import { useThemeStore } from '../../store/theme.store';
 import { DBServices } from '../../services/firebase/db';
 import { UserRole } from '../../types/auth.types';
+import { isAdminRole } from '../../utils/rbac';
 
 export const UserManagementScreen = () => {
   const insets = useSafeAreaInsets();
@@ -19,18 +20,21 @@ export const UserManagementScreen = () => {
   const isMobile = width < 640;
   const { themeMode } = useThemeStore();
   const isDark = themeMode === 'dark';
-  const { tenant, locations } = useTenantStore();
+  const { tenant, locations, activeLocationId } = useTenantStore();
   const { user } = useAuthStore();
   const [users, setUsers] = useState<any[]>([]);
   const [isModalOpen, setModalOpen] = useState(false);
 
+  const isAdminUser = isAdminRole(user?.role);
   const userAssigned = user?.assignedLocationId;
   const isBranchScoped = !!userAssigned && !user?.locationIds?.includes('*');
 
-  // Filter users to branch if admin is branch-scoped
+  // Filter users to branch if admin/manager is branch-scoped
   const visibleUsers = isBranchScoped
     ? users.filter(u => u.assignedLocationId === userAssigned || (u.locationIds && u.locationIds.includes(userAssigned)))
     : users;
+
+  const defaultBranchId = isBranchScoped ? userAssigned : (activeLocationId || locations[0]?.id || '*');
 
   // Edit vs Add State
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
@@ -39,9 +43,7 @@ export const UserManagementScreen = () => {
   const [password, setPassword] = useState('');
   const [showStaffPassword, setShowStaffPassword] = useState(false);
   const [role, setRole] = useState<UserRole>('WAITER');
-  const [selectedLocId, setSelectedLocId] = useState<string>(
-    isBranchScoped ? userAssigned : (locations[0]?.id || '*')
-  );
+  const [selectedLocId, setSelectedLocId] = useState<string>(defaultBranchId);
 
   useEffect(() => {
     const unsub = DBServices.subscribeToUsers((u) => setUsers(u), tenant?.id);
@@ -55,11 +57,15 @@ export const UserManagementScreen = () => {
     setPassword('');
     setShowStaffPassword(false);
     setRole('WAITER');
-    setSelectedLocId(isBranchScoped ? userAssigned : (locations[0]?.id || '*'));
+    setSelectedLocId(defaultBranchId);
     setModalOpen(true);
   };
 
   const openEditModal = (item: any) => {
+    if (!isAdminUser && isAdminRole(item.role)) {
+      toast.error('Only Restaurant Admin can modify Admin accounts.', 'Permission Denied');
+      return;
+    }
     setEditingUserId(item.id);
     setName(item.name || '');
     setMobile(item.mobile || item.id || '');
@@ -75,6 +81,11 @@ export const UserManagementScreen = () => {
     const effectiveTenantId = tenant?.id || user?.tenantId;
     if (!effectiveTenantId) {
       toast.error('Active restaurant tenant not found. Please log in again.', 'Missing Tenant');
+      return;
+    }
+
+    if (!isAdminUser && isAdminRole(role)) {
+      toast.error('Managers can create Waiter, Kitchen, Biller, or Store Manager staff only.', 'Permission Denied');
       return;
     }
 
@@ -208,33 +219,35 @@ export const UserManagementScreen = () => {
               </View>
             </View>
 
-            <View className="flex-row items-center flex-shrink-0">
-              {/* Edit Button */}
-              <TouchableOpacity
-                onPress={() => openEditModal(item)}
-                activeOpacity={0.7}
-                className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/20 mr-2 items-center justify-center"
-              >
-                <Pencil size={15} color="#818CF8" />
-              </TouchableOpacity>
+            {(isAdminUser || !isAdminRole(item.role)) && (
+              <View className="flex-row items-center flex-shrink-0">
+                {/* Edit Button */}
+                <TouchableOpacity
+                  onPress={() => openEditModal(item)}
+                  activeOpacity={0.7}
+                  className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/20 mr-2 items-center justify-center"
+                >
+                  <Pencil size={15} color="#818CF8" />
+                </TouchableOpacity>
 
-              {/* Delete Button */}
-              <TouchableOpacity
-                onPress={() => {
-                  confirmDialog({
-                    title: 'Delete Staff',
-                    message: `Delete "${item.name}"?`,
-                    confirmText: 'Delete',
-                    destructive: true,
-                    onConfirm: () => DBServices.deleteUserAccount(item.id, tenant?.id),
-                  });
-                }}
-                activeOpacity={0.7}
-                className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 items-center justify-center"
-              >
-                <Trash2 size={15} color="#F43F5E" />
-              </TouchableOpacity>
-            </View>
+                {/* Delete Button */}
+                <TouchableOpacity
+                  onPress={() => {
+                    confirmDialog({
+                      title: 'Delete Staff',
+                      message: `Delete "${item.name}"?`,
+                      confirmText: 'Delete',
+                      destructive: true,
+                      onConfirm: () => DBServices.deleteUserAccount(item.id, tenant?.id),
+                    });
+                  }}
+                  activeOpacity={0.7}
+                  className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 items-center justify-center"
+                >
+                  <Trash2 size={15} color="#F43F5E" />
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         )}
         ListEmptyComponent={
@@ -317,8 +330,8 @@ export const UserManagementScreen = () => {
                       { r: 'WAITER', title: 'Waiter / Captain', desc: 'Order entry & KOT printing only' },
                       { r: 'KITCHEN', title: 'Kitchen Staff', desc: 'Can only view menu & mark items In-Stock / Out-of-Stock' },
                       { r: 'BILLER', title: 'Biller / Cashier', desc: 'Orders, KOT, checkout & bill settlement' },
-                      { r: 'MANAGER', title: 'Store Manager', desc: 'Orders, billing, tables, printer config & inventory' },
-                      { r: 'CLIENT_ADMIN', title: 'Restaurant Admin / Owner', desc: 'Full restaurant control, staff management & branch access' },
+                      { r: 'MANAGER', title: 'Store Manager', desc: 'Orders, billing, tables, staff, printer config & inventory' },
+                      ...(isAdminUser ? [{ r: 'CLIENT_ADMIN', title: 'Restaurant Admin / Owner', desc: 'Full restaurant control, staff management & branch access' }] : []),
                     ].map(opt => (
                       <TouchableOpacity
                         key={opt.r}
