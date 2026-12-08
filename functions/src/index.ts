@@ -355,8 +355,24 @@ function cleanPhoneNumber(phone?: string): string {
   if (!phone) return '';
   let cleaned = phone.replace(/[^0-9+]/g, '');
   if (cleaned.startsWith('+')) cleaned = cleaned.substring(1);
-  if (cleaned.length === 10) cleaned = '91' + cleaned;
+  // Strip Indian trunk prefix 0 from 11-digit numbers (09876543210 -> 919876543210)
+  if (/^0[6-9]\d{9}$/.test(cleaned)) {
+    cleaned = '91' + cleaned.substring(1);
+  } else if (/^910[6-9]\d{9}$/.test(cleaned)) {
+    cleaned = '91' + cleaned.substring(3);
+  } else if (cleaned.length === 10) {
+    cleaned = '91' + cleaned;
+  }
   return cleaned;
+}
+
+function parseRecipientPhones(raw?: string): string[] {
+  if (!raw) return [];
+  const parsed = String(raw)
+    .split(/[,;\n/]+/)
+    .map(p => cleanPhoneNumber(p.trim()))
+    .filter(p => p.length >= 10);
+  return Array.from(new Set(parsed));
 }
 
 function sanitizeTemplateParam(val: string): string {
@@ -437,7 +453,51 @@ function buildWhatsAppReportText(options: {
   return msg;
 }
 
-function buildTemplateParameters(options: {
+function buildFullTemplateParameters(options: {
+  tenantName: string;
+  branchLabel: string;
+  periodLabel: string;
+  frequency: 'DAILY' | 'MONTHLY';
+  generatedAtLabel: string;
+  summary: WhatsAppDispatchSummary;
+}): string[] {
+  const { tenantName, branchLabel, periodLabel, frequency, generatedAtLabel, summary } = options;
+  const badge = frequency === 'MONTHLY' ? '🗓️ MONTHLY AUDIT' : '☀️ DAILY SALES';
+  const cardOtherTotal = summary.cardTotal + summary.otherTotal;
+  const cardOtherCount = summary.cardCount + summary.otherCount;
+
+  const formatTopItem = (idx: number) => {
+    const it = summary.topItems[idx];
+    return it ? `${it.name} - ${it.qty} sold (₹${it.revenue.toFixed(0)})` : '-';
+  };
+
+  // Exact 17 placeholders matching `sales_reports` template
+  return [
+    sanitizeTemplateParam(badge),
+    sanitizeTemplateParam(`${tenantName} (${branchLabel})`),
+    sanitizeTemplateParam(periodLabel),
+    sanitizeTemplateParam(generatedAtLabel),
+    sanitizeTemplateParam(summary.totalRevenue.toFixed(2)),
+    sanitizeTemplateParam(String(summary.totalOrders)),
+    sanitizeTemplateParam(summary.avgOrderValue.toFixed(2)),
+    sanitizeTemplateParam(`${summary.cashTotal.toFixed(2)} (${summary.cashCount} parts)`),
+    sanitizeTemplateParam(`${summary.upiTotal.toFixed(2)} (${summary.upiCount} parts)`),
+    sanitizeTemplateParam(`${cardOtherTotal.toFixed(2)} (${cardOtherCount} parts)`),
+    sanitizeTemplateParam(String(summary.dineInCount)),
+    sanitizeTemplateParam(
+      summary.onlineCount > 0
+        ? `${summary.takeawayCount} (Online: ${summary.onlineCount})`
+        : String(summary.takeawayCount)
+    ),
+    sanitizeTemplateParam(formatTopItem(0)),
+    sanitizeTemplateParam(formatTopItem(1)),
+    sanitizeTemplateParam(formatTopItem(2)),
+    sanitizeTemplateParam(formatTopItem(3)),
+    sanitizeTemplateParam(formatTopItem(4)),
+  ];
+}
+
+function buildCompactTemplateParameters(options: {
   tenantName: string;
   branchLabel: string;
   periodLabel: string;
@@ -462,8 +522,7 @@ function buildTemplateParameters(options: {
     ? summary.topItems.map((it, idx) => `${idx + 1}. ${it.name} (${it.qty} - ₹${it.revenue.toFixed(0)})`).join(', ')
     : 'No item sales recorded';
 
-  // Exact 7 placeholders matching Meta template `zentiq_daily_sales_report`:
-  // {{1}} Store, {{2}} Period, {{3}} Total Sales, {{4}} Orders, {{5}} Avg Order, {{6}} Payments, {{7}} Top Items
+  // Fallback 7 placeholders matching `zentiq_daily_sales_report`
   return [
     sanitizeTemplateParam(`${tenantName} (${branchLabel})`),
     sanitizeTemplateParam(periodLabel),
@@ -511,9 +570,10 @@ async function sendMetaCloudMessage(params: {
   toPhone: string;
   reportText: string;
   templateParams: string[];
+  compactTemplateParams?: string[];
   mode?: 'AUTO' | 'TEXT' | 'TEMPLATE';
 }): Promise<{ ok: boolean; method: 'TEMPLATE' | 'TEXT'; messageId?: string; note?: string; error?: string; code?: number }> {
-  const { config, toPhone, reportText, templateParams, mode = 'AUTO' } = params;
+  const { config, toPhone, reportText, templateParams, compactTemplateParams, mode = 'AUTO' } = params;
   if (!config.accessToken || !config.phoneNumberId) {
     return {
       ok: false,
@@ -545,7 +605,7 @@ async function sendMetaCloudMessage(params: {
       ? 'en_US'
       : (config.templateLanguage || 'en');
 
-    const buildTemplateBody = (langCode: string) => ({
+    const buildTemplateBody = (langCode: string, paramValues: string[]) => ({
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
       to: toPhone,
@@ -559,19 +619,25 @@ async function sendMetaCloudMessage(params: {
             components: [
               {
                 type: 'body',
-                parameters: templateParams.map(text => ({ type: 'text', text })),
+                parameters: paramValues.map(text => ({ type: 'text', text })),
               },
             ],
           }),
       },
     });
 
-    let tplRes = await postPayload(buildTemplateBody(primaryLang));
+    let activeLang = primaryLang;
+    let tplRes = await postPayload(buildTemplateBody(activeLang, templateParams));
 
     // Auto-retry between 'en' and 'en_US' if Meta reports translation mismatch (132001)
     if (!tplRes.ok && tplRes.data?.error?.code === 132001) {
-      const altLang = primaryLang === 'en_US' ? 'en' : 'en_US';
-      tplRes = await postPayload(buildTemplateBody(altLang));
+      activeLang = primaryLang === 'en_US' ? 'en' : 'en_US';
+      tplRes = await postPayload(buildTemplateBody(activeLang, templateParams));
+    }
+
+    // Auto-retry with compact 7-param payload if template expects 7 parameters (#132000)
+    if (!tplRes.ok && !isHelloWorld && tplRes.data?.error?.code === 132000 && compactTemplateParams && compactTemplateParams.length > 0) {
+      tplRes = await postPayload(buildTemplateBody(activeLang, compactTemplateParams));
     }
 
     if (tplRes.ok) {
@@ -812,7 +878,8 @@ async function computeTenantSalesReport(options: {
     frequency,
     summary,
     reportText: buildWhatsAppReportText(reportPayload),
-    templateParams: buildTemplateParameters(reportPayload),
+    templateParams: buildFullTemplateParameters(reportPayload),
+    compactTemplateParams: buildCompactTemplateParameters(reportPayload),
   };
 }
 
@@ -859,19 +926,18 @@ export const scheduledWhatsAppReports = functions.pubsub
         });
 
         const rawPhones = brandData?.whatsappReportsPhone || featData?.whatsappReportsPhone || tenantData.adminUsername || tenantData.phone || '';
-        const recipientList = rawPhones
-          .split(/[,;\n]/)
-          .map((p: string) => cleanPhoneNumber(p.trim()))
-          .filter((p: string) => p.length >= 10);
+        const recipientList = parseRecipientPhones(rawPhones);
 
         const deliveryResults: Array<{ phone: string; ok: boolean; method: string; messageId?: string; error?: string }> = [];
-        for (const phone of recipientList) {
+        for (let i = 0; i < recipientList.length; i++) {
+          const phone = recipientList[i];
           const res = await sendMetaCloudMessage({
             config: waConfig,
             toPhone: phone,
             reportText: computed.reportText,
             templateParams: computed.templateParams,
-            mode: 'AUTO',
+            compactTemplateParams: computed.compactTemplateParams,
+            mode: waConfig.templateName ? 'TEMPLATE' : 'AUTO',
           });
           deliveryResults.push({
             phone,
@@ -880,6 +946,9 @@ export const scheduledWhatsAppReports = functions.pubsub
             ...(res.messageId ? { messageId: res.messageId } : {}),
             ...(res.error ? { error: res.error } : {}),
           });
+          if (i < recipientList.length - 1) {
+            await new Promise(resolve => setTimeout(resolve, 350));
+          }
         }
 
         const anySent = deliveryResults.some(r => r.ok);
@@ -962,10 +1031,7 @@ const handleSendWhatsAppTestReport = async (req: express.Request, res: express.R
       tenantData.phone ||
       ''
     );
-    const recipients = rawPhones
-      .split(/[,;\n]/)
-      .map(p => cleanPhoneNumber(p.trim()))
-      .filter(p => p.length >= 10);
+    const recipients = parseRecipientPhones(rawPhones);
 
     if (recipients.length === 0) {
       return res.status(400).json({ error: 'No valid WhatsApp recipient phone number provided or configured on tenant.' });
@@ -986,15 +1052,20 @@ const handleSendWhatsAppTestReport = async (req: express.Request, res: express.R
     });
 
     const results = [];
-    for (const toPhone of recipients) {
+    for (let i = 0; i < recipients.length; i++) {
+      const toPhone = recipients[i];
       const sendRes = await sendMetaCloudMessage({
         config: waConfig,
         toPhone,
         reportText: computed.reportText,
         templateParams: computed.templateParams,
+        compactTemplateParams: computed.compactTemplateParams,
         mode: mode === 'TEXT' || mode === 'TEMPLATE' ? mode : 'AUTO',
       });
       results.push({ phone: toPhone, ...sendRes });
+      if (i < recipients.length - 1) {
+        await new Promise(resolve => setTimeout(resolve, 350));
+      }
     }
 
     const anySent = results.some(r => r.ok);
