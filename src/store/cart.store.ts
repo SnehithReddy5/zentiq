@@ -68,6 +68,27 @@ export const consolidateCartItems = (items: CartItem[]): CartItem[] => {
   return Array.from(map.values());
 };
 
+const areCartArraysEqual = (a: CartItem[], b: CartItem[]): boolean => {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.itemId !== y.itemId ||
+      Number(x.qty || 0) !== Number(y.qty || 0) ||
+      Number(x.sentQty || 0) !== Number(y.sentQty || 0) ||
+      Number(x.price || 0) !== Number(y.price || 0) ||
+      (x.variantId || null) !== (y.variantId || null) ||
+      (x.customizationKey || null) !== (y.customizationKey || null) ||
+      (x.note || '') !== (y.note || '')
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
 const syncTimeouts: Record<number, any> = {};
 const lastLocalWriteTime: Record<number, number> = {};
 
@@ -317,8 +338,11 @@ export const useCartStore = create<CartState>()(
         Object.keys(carts).forEach((tableKey) => {
           const tableNo = Number(tableKey);
           if (!shouldIgnoreFirestoreUpdate(tableNo)) {
-            const incoming = consolidateCartItems(carts[tableNo] || []);
-            if (JSON.stringify(currentCarts[tableNo] || []) !== JSON.stringify(incoming)) {
+            const rawIncoming = carts[tableNo] || [];
+            const current = currentCarts[tableNo] || [];
+            if (rawIncoming.length === 0 && current.length === 0) return;
+            const incoming = consolidateCartItems(rawIncoming);
+            if (!areCartArraysEqual(current, incoming)) {
               updatedCarts[tableNo] = incoming;
               hasChanges = true;
             }
@@ -337,9 +361,11 @@ export const useCartStore = create<CartState>()(
         Object.keys(remoteCarts).forEach((tableKey) => {
           const tableNo = Number(tableKey);
           if (!shouldIgnoreFirestoreUpdate(tableNo)) {
-            const incoming = consolidateCartItems(remoteCarts[tableNo] || []);
+            const rawIncoming = remoteCarts[tableNo] || [];
             const current = currentCarts[tableNo] || [];
-            if (JSON.stringify(current) !== JSON.stringify(incoming)) {
+            if (rawIncoming.length === 0 && current.length === 0) return;
+            const incoming = consolidateCartItems(rawIncoming);
+            if (!areCartArraysEqual(current, incoming)) {
               updatedCarts[tableNo] = incoming;
               hasChanges = true;
             }
@@ -432,9 +458,9 @@ export const useCartStore = create<CartState>()(
           }
         }
 
-        // Only update if different
+        // Only update if different (fast O(N) check without JSON serialization)
         const finalMerged = consolidateCartItems(merged);
-        if (JSON.stringify(rawTableCart) !== JSON.stringify(finalMerged)) {
+        if (!areCartArraysEqual(rawTableCart, finalMerged)) {
           set({
             carts: {
               ...currentCarts,
@@ -465,8 +491,25 @@ export const useCartStore = create<CartState>()(
           }
         });
         debounceSyncCart(tableNo, newItems);
-        // Also update the running order in Firestore so added items persist
-        syncRunningOrderToFirestore(tableNo, newItems);
+
+        let addAuditDelta: { auditEntry?: OrderAuditEntry } | undefined;
+        try {
+          const { useAuthStore } = require('./auth.store');
+          const actor = useAuthStore.getState().user;
+          const nowIso = new Date().toISOString();
+          addAuditDelta = {
+            auditEntry: {
+              action: existingIndex >= 0 ? 'ITEM_QTY_INCREASED' : 'ITEM_ADDED',
+              message: `Added ${addQty}x ${item.itemName}${item.variantName ? ` (${item.variantName})` : ''}`,
+              actorName: actor?.name || 'Staff',
+              actorRole: actor?.role || undefined,
+              timestamp: nowIso,
+            },
+          };
+        } catch (_) {}
+
+        // Also update the running order in Firestore so added items & audit trail persist
+        syncRunningOrderToFirestore(tableNo, newItems, addAuditDelta);
 
         // Ensure table status is set to 'running' in local store and Firestore
         if (tableNo !== 0) {
@@ -595,33 +638,50 @@ export const useCartStore = create<CartState>()(
         });
         flushSyncCartNow(tableNo, newItems, true);
         let auditDelta: { removedLog?: RemovedOrderItemLog; auditEntry?: OrderAuditEntry } | undefined;
-        if (auditContext?.reason && prevMatched && qty < (prevMatched.qty || 1)) {
-          const removedQty = Math.max(1, (prevMatched.qty || 1) - Math.max(0, qty));
-          const nowIso = new Date().toISOString();
-          auditDelta = {
-            removedLog: {
-              itemId: prevMatched.itemId,
-              itemName: prevMatched.itemName,
-              variantName: prevMatched.variantName || undefined,
-              removedQty,
-              price: Number(prevMatched.price || 0),
-              reason: auditContext.reason,
-              removedBy: auditContext.actorName || 'Manager',
-              removedByRole: auditContext.actorRole,
-              removedAt: nowIso,
-              stage: auditContext.stage,
-            },
-            auditEntry: {
-              action: qty <= 0 ? 'ITEM_REMOVED' : 'ITEM_QTY_REDUCED',
-              message: qty <= 0
-                ? `Removed ${removedQty}x ${prevMatched.itemName}${prevMatched.variantName ? ` (${prevMatched.variantName})` : ''}`
-                : `Reduced ${prevMatched.itemName}${prevMatched.variantName ? ` (${prevMatched.variantName})` : ''} from ${prevMatched.qty} to ${qty}`,
-              reason: auditContext.reason,
-              actorName: auditContext.actorName || 'Manager',
-              actorRole: auditContext.actorRole,
-              timestamp: nowIso,
-            },
-          };
+        if (prevMatched && qty !== (prevMatched.qty || 1)) {
+          if (auditContext?.reason && qty < (prevMatched.qty || 1)) {
+            const removedQty = Math.max(1, (prevMatched.qty || 1) - Math.max(0, qty));
+            const nowIso = new Date().toISOString();
+            auditDelta = {
+              removedLog: {
+                itemId: prevMatched.itemId,
+                itemName: prevMatched.itemName,
+                variantName: prevMatched.variantName || undefined,
+                removedQty,
+                price: Number(prevMatched.price || 0),
+                reason: auditContext.reason,
+                removedBy: auditContext.actorName || 'Manager',
+                removedByRole: auditContext.actorRole,
+                removedAt: nowIso,
+                stage: auditContext.stage,
+              },
+              auditEntry: {
+                action: qty <= 0 ? 'ITEM_REMOVED' : 'ITEM_QTY_REDUCED',
+                message: qty <= 0
+                  ? `Removed ${removedQty}x ${prevMatched.itemName}${prevMatched.variantName ? ` (${prevMatched.variantName})` : ''}`
+                  : `Reduced ${prevMatched.itemName}${prevMatched.variantName ? ` (${prevMatched.variantName})` : ''} from ${prevMatched.qty} to ${qty}`,
+                reason: auditContext.reason,
+                actorName: auditContext.actorName || 'Manager',
+                actorRole: auditContext.actorRole,
+                timestamp: nowIso,
+              },
+            };
+          } else if (qty > (prevMatched.qty || 1)) {
+            try {
+              const { useAuthStore } = require('./auth.store');
+              const actor = useAuthStore.getState().user;
+              const addedDiff = qty - (prevMatched.qty || 1);
+              auditDelta = {
+                auditEntry: {
+                  action: 'ITEM_QTY_INCREASED',
+                  message: `Increased ${prevMatched.itemName}${prevMatched.variantName ? ` (${prevMatched.variantName})` : ''} from ${prevMatched.qty} to ${qty} (+${addedDiff})`,
+                  actorName: actor?.name || 'Staff',
+                  actorRole: actor?.role || undefined,
+                  timestamp: new Date().toISOString(),
+                },
+              };
+            } catch (_) {}
+          }
         }
         // Also update the running order in Firestore so the quantity change & audit log persist
         syncRunningOrderToFirestore(tableNo, newItems, auditDelta);
@@ -652,7 +712,7 @@ export const useCartStore = create<CartState>()(
           }
         });
         debounceSyncCart(tableNo, newItems);
-        // Also update the running order in Firestore so added items persist
+        // Also update the running order in Firestore so note changes persist
         syncRunningOrderToFirestore(tableNo, newItems);
       },
       markAsSent: (tableNo) => {

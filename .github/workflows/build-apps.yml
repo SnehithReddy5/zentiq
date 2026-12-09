@@ -92,6 +92,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Bump Android versionCode for Play Store AAB
+        run: |
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('app.json','utf8'));p.expo.android=p.expo.android||{};p.expo.android.versionCode=Math.max(10, Number(process.env.GITHUB_RUN_NUMBER||1)+10);fs.writeFileSync('app.json',JSON.stringify(p,null,2));"
+
       - name: Prebuild Android project
         run: npx expo prebuild --platform android --clean --no-install
 
@@ -102,7 +106,7 @@ jobs:
           fi
           printf "\norg.gradle.java.installations.auto-download=false\norg.gradle.java.installations.fromEnv=JAVA_HOME\n" >> android/gradle.properties
 
-      - name: Build Android APK
+      - name: Build Android APK & Play Store AAB
         working-directory: android
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
@@ -110,8 +114,9 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon -x lint || ./gradlew assembleDebug --no-daemon -x lint
+          ./gradlew bundleRelease --no-daemon -x lint
 
-      - name: Collect & Sign Android APK
+      - name: Collect & Sign Android APK + AAB
         run: |
           mkdir -p dist-android
           RAW_APK=""
@@ -127,6 +132,12 @@ jobs:
 
           echo "Found candidate APK: $RAW_APK"
           cp "$RAW_APK" dist-android/Zentiq-POS.apk
+
+          RAW_AAB=$(find android/app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+          echo "Found candidate AAB: $RAW_AAB"
+          if [ -n "$RAW_AAB" ] && [ -f "$RAW_AAB" ]; then
+            cp "$RAW_AAB" dist-android/Zentiq-POS.aab
+          fi
 
           # Locate apksigner in Android SDK build-tools
           APKSIGNER=$(find /usr/local/lib/android/sdk/build-tools -name "apksigner" | sort -V | tail -n 1)
@@ -148,6 +159,17 @@ jobs:
             echo "apksigner or keystore not found, skipping explicit sign"
           fi
 
+          # Sign the Play Store AAB with release.keystore using jarsigner
+          if [ -f dist-android/Zentiq-POS.aab ] && [ -f credentials/release.keystore ]; then
+            echo "Signing AAB with release.keystore..."
+            jarsigner -sigalg SHA256withRSA -digestalg SHA-256 \
+              -keystore credentials/release.keystore \
+              -storepass zentiq123 \
+              -keypass zentiq123 \
+              dist-android/Zentiq-POS.aab zentiq
+            jarsigner -verify dist-android/Zentiq-POS.aab
+          fi
+
           ls -lh dist-android/
 
       - name: Upload Android APK (Workflow Artifact)
@@ -157,14 +179,24 @@ jobs:
           path: dist-android/Zentiq-POS.apk
           retention-days: 30
 
+      - name: Upload Android Play Store AAB (Workflow Artifact)
+        if: hashFiles('dist-android/Zentiq-POS.aab') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: zentiq-pos-android-aab
+          path: dist-android/Zentiq-POS.aab
+          retention-days: 30
+
       # Public Release: 1-click anonymous direct download on phones/tablets without any login
-      - name: Publish Android APK to Public GitHub Release
+      - name: Publish Android APK & AAB to Public GitHub Release
         uses: softprops/action-gh-release@v2
         if: success()
         with:
           tag_name: pos-android-latest
-          name: Zentiq POS Android Latest (.apk)
-          files: dist-android/Zentiq-POS.apk
+          name: Zentiq POS Android Latest (.apk & Play Store .aab)
+          files: |
+            dist-android/Zentiq-POS.apk
+            dist-android/Zentiq-POS.aab
           draft: false
           prerelease: false
         env:

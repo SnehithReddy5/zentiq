@@ -15,6 +15,7 @@ const alertedBillOrderIds = new Set<string>();
 const printedItemCounts = new Map<string, number>();
 const roundCounts = new Map<string, number>();
 const inFlightPrints = new Set<string>();
+const syncedOrderSignatures = new Map<string, string>();
 
 export const useLiveOrderNotifications = (onPrintBill?: (order: any) => void) => {
   const { tenant, activeLocationId } = useTenantStore();
@@ -113,24 +114,30 @@ export const useLiveOrderNotifications = (onPrintBill?: (order: any) => void) =>
       (typeof order.orderSource === 'string' && order.orderSource.includes('QR')) ||
       orderItems.some((it: any) => it.sentToKitchen === false);
 
-    // 1. Synchronize live running order items into the local Table Cart store
+    // 1. Synchronize live running order items into the local Table Cart store (skip when unchanged)
     if (order.tableNo !== undefined && order.tableNo !== null && orderItems.length > 0) {
       try {
-        const { useCartStore } = require('../store/cart.store');
-        const tableNum = Number(order.tableNo);
-        const formatted = orderItems.map((it: any, idx: number) => ({
-          itemId: it.itemId || it.id || `item-${idx}`,
-          itemName: it.itemName || it.name,
-          price: Number(it.price || 0),
-          qty: Number(it.qty || 1),
-          sentQty: Number(it.sentQty ?? 0),
-          variantId: it.variantId || null,
-          variantName: it.variantName || null,
-          selectedOptions: it.selectedOptions || undefined,
-          customizationKey: it.customizationKey || undefined,
-          note: it.note || '',
-        }));
-        useCartStore.getState().syncRunningOrderItems(tableNum, formatted);
+        const sig = orderItems
+          .map((it: any) => `${it.itemId || it.name}:${it.qty || 1}:${it.sentQty ?? 0}:${it.variantId || ''}:${it.note || ''}`)
+          .join('|');
+        if (syncedOrderSignatures.get(order.id) !== sig) {
+          syncedOrderSignatures.set(order.id, sig);
+          const { useCartStore } = require('../store/cart.store');
+          const tableNum = Number(order.tableNo);
+          const formatted = orderItems.map((it: any, idx: number) => ({
+            itemId: it.itemId || it.id || `item-${idx}`,
+            itemName: it.itemName || it.name,
+            price: Number(it.price || 0),
+            qty: Number(it.qty || 1),
+            sentQty: Number(it.sentQty ?? 0),
+            variantId: it.variantId || null,
+            variantName: it.variantName || null,
+            selectedOptions: it.selectedOptions || undefined,
+            customizationKey: it.customizationKey || undefined,
+            note: it.note || '',
+          }));
+          useCartStore.getState().syncRunningOrderItems(tableNum, formatted);
+        }
       } catch (syncErr) {
         console.warn('Failed to sync running order items into cart store:', syncErr);
       }
@@ -216,6 +223,7 @@ export const useLiveOrderNotifications = (onPrintBill?: (order: any) => void) =>
     alertedBillOrderIds.clear();
     printedItemCounts.clear();
     roundCounts.clear();
+    syncedOrderSignatures.clear();
 
     if (!tenant?.id || !activeLocationId) return;
 
@@ -244,7 +252,7 @@ export const useLiveOrderNotifications = (onPrintBill?: (order: any) => void) =>
       }
     );
 
-    // 2. Fallback 6s polling ONLY on Web (prevents competing polling storms on Android long-polling)
+    // 2. Fallback 20s polling ONLY on Web (prevents competing polling storms under peak load)
     const pollInterval = Platform.OS === 'web'
       ? setInterval(async () => {
           try {
@@ -256,7 +264,7 @@ export const useLiveOrderNotifications = (onPrintBill?: (order: any) => void) =>
               }
             });
           } catch (_) { }
-        }, 6000)
+        }, 20000)
       : null;
 
     // 3. Immediate check whenever user switches back to or focuses the POS app

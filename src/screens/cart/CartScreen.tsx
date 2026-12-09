@@ -109,16 +109,20 @@ export const CartScreen = () => {
     setPendingRemoval(null);
   };
 
-  // Keep CartScreen continuously synchronized with live running orders (including customer QR self-orders)
+  // Keep CartScreen synchronized only when this table's running order changes
+  const lastCartOrderSigRef = React.useRef<string>('');
   useEffect(() => {
     if (tableNo !== 0) {
       try {
-        const runningOrder = orders.find(
-          (o: any) => (o.status === 'RUNNING' || o.status === 'running') && Number(o.tableNo) === Number(tableNo)
-        );
-        if (runningOrder && runningOrder.items && runningOrder.items.length > 0) {
+        if (runningOrderForTable && runningOrderForTable.items && runningOrderForTable.items.length > 0) {
+          const orderSig = `${runningOrderForTable.id}:${runningOrderForTable.items
+            .map((it: any) => `${it.itemId || it.name}:${it.qty || 1}:${it.sentQty ?? 0}:${it.variantId || ''}:${it.note || ''}`)
+            .join('|')}`;
+          if (lastCartOrderSigRef.current === orderSig) return;
+          lastCartOrderSigRef.current = orderSig;
+
           const menuItems = useMenuStore.getState().items;
-          const formatted = runningOrder.items.map((it: any, idx: number) => {
+          const formatted = runningOrderForTable.items.map((it: any, idx: number) => {
             const rawName = (it.itemName || it.name || '').trim().toLowerCase();
             const matchedMaster = menuItems.find(m =>
               m.id === it.itemId ||
@@ -142,6 +146,7 @@ export const CartScreen = () => {
           return;
         }
 
+        lastCartOrderSigRef.current = '';
         if ((carts[tableNo] || []).length === 0) {
           const currentTable = useTableStore.getState().tables.find((t: any) => Number(t.tableNo) === Number(tableNo));
           if (currentTable && currentTable.status !== 'available' && (currentTable as any).cartItems && (currentTable as any).cartItems.length > 0) {
@@ -152,7 +157,7 @@ export const CartScreen = () => {
         console.warn('Error syncing running order into CartScreen:', err);
       }
     }
-  }, [tableNo, orders]);
+  }, [tableNo, runningOrderForTable]);
   const rawItemsSum = cartItems.reduce((sum, i) => sum + (i.price * i.qty), 0);
   const totalUnits = useMemo(() => cartItems.reduce((sum, i) => sum + (i.qty || 0), 0), [cartItems]);
 
@@ -215,8 +220,8 @@ export const CartScreen = () => {
     try {
       const kotNo = await DBServices.getNextSequenceNumber(tenant?.id, activeLocationId || undefined);
 
-      // 1. Create active RUNNING order in Firestore
-      await DBServices.createOrder({
+      // 1 & 2. Create active RUNNING order & mark table running in parallel with Kitchen KOT print
+      const orderPromise = DBServices.createOrder({
         kotNo,
         orderNumber: kotNo,
         orderType,
@@ -232,45 +237,60 @@ export const CartScreen = () => {
         createdAt: new Date(),
       }, tenant?.id, activeLocationId || undefined);
 
-      // 2. Mark table as running/occupied if dine-in
-      if (tableNo !== 0) {
-        await DBServices.updateTableStatusByNo(tableNo, 'running', tenant?.id, activeLocationId || undefined);
-      }
+      const tablePromise = tableNo !== 0
+        ? DBServices.updateTableStatusByNo(tableNo, 'running', tenant?.id, activeLocationId || undefined)
+        : Promise.resolve();
 
-      // 3. Print Kitchen KOT (supports both USB & LAN Kitchen printers)
+      // 3. Print Kitchen KOT via serialized + auto-retried printer queue
       const isKitchenUsb = settings.kitchenPrinterType === 'USB';
       const kitchenTarget = isKitchenUsb
         ? (settings.kitchenPrinterName || settings.printerName || 'POS-80')
         : (settings.kitchenIpAddress?.trim() || (settings.printerType === 'LAN' ? settings.ipAddress?.trim() : ''));
       const kitchenPort = settings.kitchenPort || settings.port || 9100;
-      const kitchenType = isKitchenUsb ? 'USB' : 'LAN';
+      const kitchenType: 'LAN' | 'USB' = isKitchenUsb ? 'USB' : 'LAN';
 
-      if (kitchenTarget) {
-        try {
-          await printerService.connect(kitchenTarget, kitchenPort, kitchenType);
-          const buffer = ESCPOSService.buildKOT(
+      let kotPrintError: any = null;
+      const buffer = kitchenTarget
+        ? ESCPOSService.buildKOT(
             kotNo,
             tableNo,
             user?.name || 'Staff',
             cartItems,
             'KOT DISPATCH (NO PAYMENT)',
             orderType
-          );
-          await printerService.print(
-            buffer,
-            isKitchenUsb
-              ? { printerType: 'USB', printerName: kitchenTarget }
-              : { printerType: 'LAN', ip: kitchenTarget, port: kitchenPort }
-          );
-          await printerService.disconnect();
+          )
+        : null;
+
+      const printPromise = (async () => {
+        if (!kitchenTarget || !buffer) return;
+        try {
+          await printerService.printReceiptOrKOT(buffer, kitchenTarget, kitchenPort, kitchenType);
         } catch (printErr: any) {
-          console.warn('Printer warning in KOT mode:', printErr.message);
+          kotPrintError = printErr;
+          console.warn('Printer warning in KOT mode:', printErr?.message);
         }
-      }
+      })();
+
+      await Promise.all([orderPromise, tablePromise, printPromise]);
 
       // 4. Mark cart items as sent and return to Home
       markAsSent(tableNo);
-      toast.success(`KOT #${kotNo} printed and sent to kitchen!`, 'KOT Dispatched');
+      if (kotPrintError && !kotPrintError?.message?.includes('Expo Go') && buffer && kitchenTarget) {
+        useToastStore.getState().showToast({
+          type: 'warning',
+          title: `KOT #${kotNo} Saved (Printer Offline)`,
+          message: `${kotPrintError.message || 'Kitchen printer failed'} (${kitchenTarget}).`,
+          duration: 15000,
+          actionLabel: 'Retry Print',
+          onAction: () => {
+            printerService.printReceiptOrKOT(buffer, kitchenTarget, kitchenPort, kitchenType)
+              .then(() => toast.success(`KOT #${kotNo} reprinted cleanly!`, 'KOT Printed'))
+              .catch((reErr: any) => toast.error(reErr?.message || 'Still offline', 'Retry Failed'));
+          },
+        });
+      } else {
+        toast.success(`KOT #${kotNo} printed and sent to kitchen!`, 'KOT Dispatched');
+      }
       navigation.reset({
         index: 0,
         routes: [{ name: Routes.HOME }],
@@ -392,8 +412,8 @@ export const CartScreen = () => {
               onPress={handleSettleAndPrint}
               disabled={isDisabled}
               className={`flex-1 py-3.5 sm:py-4 px-4 rounded-2xl items-center justify-center flex-row shadow-lg ${!hasPendingSplit && cartItems.length > 0
-                  ? 'bg-emerald-600 shadow-emerald-600/30 active:opacity-90'
-                  : isDark ? 'bg-slate-800 opacity-60' : 'bg-slate-200 opacity-60'
+                ? 'bg-emerald-600 shadow-emerald-600/30 active:opacity-90'
+                : isDark ? 'bg-slate-800 opacity-60' : 'bg-slate-200 opacity-60'
                 }`}
             >
               {isSettling ? (
@@ -458,8 +478,8 @@ export const CartScreen = () => {
             onPress={() => handleSaveAndSettle(false)}
             disabled={isDisabled}
             className={`flex-1 sm:flex-[1.3] py-3.5 sm:py-4 px-3 rounded-2xl items-center justify-center flex-row shadow-lg ${!hasPendingSplit && cartItems.length > 0
-                ? 'bg-emerald-600 shadow-emerald-600/30 active:opacity-90'
-                : isDark ? 'bg-slate-800 opacity-60' : 'bg-slate-200 opacity-60'
+              ? 'bg-emerald-600 shadow-emerald-600/30 active:opacity-90'
+              : isDark ? 'bg-slate-800 opacity-60' : 'bg-slate-200 opacity-60'
               }`}
           >
             {isSettling ? (
@@ -867,12 +887,12 @@ export const CartScreen = () => {
                             <TouchableOpacity
                               key={m}
                               className={`flex-1 min-w-[90px] p-3.5 rounded-2xl border-2 items-center ${isSelected
-                                  ? isDark
-                                    ? 'bg-[#5D3FD3]/30 border-[#7C3AED]'
-                                    : 'bg-[#5D3FD3] border-[#5D3FD3] shadow-sm'
-                                  : isDark
-                                    ? 'bg-slate-800/80 border-slate-700'
-                                    : 'bg-slate-50 border-slate-300'
+                                ? isDark
+                                  ? 'bg-[#5D3FD3]/30 border-[#7C3AED]'
+                                  : 'bg-[#5D3FD3] border-[#5D3FD3] shadow-sm'
+                                : isDark
+                                  ? 'bg-slate-800/80 border-slate-700'
+                                  : 'bg-slate-50 border-slate-300'
                                 }`}
                               onPress={() => setSelectedMethod(m)}
                             >
@@ -1008,17 +1028,17 @@ export const CartScreen = () => {
                                   key={m}
                                   onPress={() => setSelectedMethod(m)}
                                   className={`flex-1 min-w-[70px] py-2 rounded-xl border items-center ${isSelected
-                                      ? isDark
-                                        ? 'bg-[#5D3FD3]/30 border-[#7C3AED]'
-                                        : 'bg-[#5D3FD3] border-[#5D3FD3]'
-                                      : isDark
-                                        ? 'bg-slate-800 border-slate-700'
-                                        : 'bg-white border-slate-300'
+                                    ? isDark
+                                      ? 'bg-[#5D3FD3]/30 border-[#7C3AED]'
+                                      : 'bg-[#5D3FD3] border-[#5D3FD3]'
+                                    : isDark
+                                      ? 'bg-slate-800 border-slate-700'
+                                      : 'bg-white border-slate-300'
                                     }`}
                                 >
                                   <Text className={`text-[11px] font-bold ${isSelected
-                                      ? 'text-white'
-                                      : (isDark ? 'text-slate-300' : 'text-slate-700')
+                                    ? 'text-white'
+                                    : (isDark ? 'text-slate-300' : 'text-slate-700')
                                     }`}>
                                     {m}
                                   </Text>

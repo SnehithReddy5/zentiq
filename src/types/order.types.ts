@@ -53,7 +53,7 @@ export interface RemovedOrderItemLog {
 }
 
 export interface OrderAuditEntry {
-  action: 'CREATED' | 'KOT_SENT' | 'BILL_PRINTED' | 'ITEM_REMOVED' | 'ITEM_QTY_REDUCED' | 'DISCOUNT_APPLIED' | 'SETTLED' | 'CANCELLED';
+  action: 'CREATED' | 'KOT_SENT' | 'BILL_PRINTED' | 'ITEM_ADDED' | 'ITEM_QTY_INCREASED' | 'ITEM_REMOVED' | 'ITEM_QTY_REDUCED' | 'DISCOUNT_APPLIED' | 'SETTLED' | 'CANCELLED';
   message: string;
   reason?: string;
   actorName: string;

@@ -72,6 +72,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
 
   const categoryScrollRef = React.useRef<any>(null);
   const categoryScrollOffset = React.useRef<number>(0);
+  const lastSyncedOrderSigRef = React.useRef<string>('');
+  const lastKotDispatchRef = React.useRef<{ sig: string; at: number }>({ sig: '', at: 0 });
 
   const { categories, items, subscribeToMenu } = useMenuStore();
   const paymentsEnabled = features.paymentsEnabled !== false;
@@ -157,14 +159,17 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
     .map(i => ({ ...i, qty: i.qty - (i.sentQty || 0) }))
     .filter(i => i.qty > 0);
 
-  // Keep table cart continuously synchronized with live running orders (including customer QR self-orders)
+  // Keep table cart synchronized only when this table's running order changes
   useEffect(() => {
     if (tableNo !== 0) {
       try {
-        const runningOrder = orders.find(
-          (o: any) => (o.status === 'RUNNING' || o.status === 'running') && Number(o.tableNo) === Number(tableNo)
-        );
         if (runningOrder && runningOrder.items && runningOrder.items.length > 0) {
+          const orderSig = `${runningOrder.id}:${runningOrder.items
+            .map((it: any) => `${it.itemId || it.name}:${it.qty || 1}:${it.sentQty ?? 0}:${it.variantId || ''}:${it.note || ''}`)
+            .join('|')}`;
+          if (lastSyncedOrderSigRef.current === orderSig) return;
+          lastSyncedOrderSigRef.current = orderSig;
+
           const formatted = runningOrder.items.map((it: any, idx: number) => {
             const rawName = (it.itemName || it.name || '').trim().toLowerCase();
             const matchedMaster = items.find(m =>
@@ -189,6 +194,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
           return;
         }
 
+        lastSyncedOrderSigRef.current = '';
         if (cartItems.length === 0) {
           const currentTable = useTableStore.getState().tables.find((t: any) => Number(t.tableNo) === Number(tableNo));
           if (currentTable && currentTable.status !== 'available' && (currentTable as any).cartItems && (currentTable as any).cartItems.length > 0) {
@@ -199,7 +205,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
         console.warn('Error syncing table running order into cart:', err);
       }
     }
-  }, [tableNo, orders]);
+  }, [tableNo, runningOrder]);
 
   const { cartTotal, cartItemCount } = useMemo(() => {
     let total = 0;
@@ -287,84 +293,90 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
       return;
     }
 
-    // 1. Instant Optimistic UI Response (0ms perceptible lag)
     const itemsToDispatch = [...unsentItems];
+    const cartSnapshot = [...cartItems];
+    const dispatchSig = `${tableNo}::${itemsToDispatch.map(i => `${i.itemId}:${i.qty}:${i.variantId || ''}`).join('|')}`;
+    const nowMs = Date.now();
+    if (lastKotDispatchRef.current.sig === dispatchSig && nowMs - lastKotDispatchRef.current.at < 800) {
+      return;
+    }
+    lastKotDispatchRef.current = { sig: dispatchSig, at: nowMs };
+
+    // 1. Instant Optimistic UI Response (0ms blocking)
     markAsSent(tableNo);
     const totalCount = itemsToDispatch.reduce((s, i) => s + i.qty, 0);
     toast.success(`Dispatched ${totalCount} item(s) to kitchen!`, 'KOT Sent');
 
-    // 2. Background Dispatch: Firestore sequence, sync & Thermal Print (Non-blocking)
+    // 2. Reliable Background Dispatch: Transactional KOT #, serialized + retried Thermal Print & Firestore sync
     (async () => {
       try {
         const kotNo = await DBServices.getNextSequenceNumber(tenant?.id, activeLocationId || undefined);
 
-        if (tableNo !== 0) {
-          DBServices.updateTableStatusByNo(tableNo, 'running', tenant?.id, activeLocationId || undefined).catch(() => { });
-        }
-
-        // Persist KOT items to Firestore running order
-        try {
-          const { useOrderStore } = require('../../store/order.store');
-          const existingRunning = useOrderStore.getState().orders.find(
-            (o: any) => (o.status === 'RUNNING' || o.status === 'running') && Number(o.tableNo) === Number(tableNo)
-          );
-          if (existingRunning && existingRunning.id) {
-            // Note: markAsSent(tableNo) has already updated all items with sentQty = qty in Firestore & orderStore.
-            // Update kotNo, confirm status is RUNNING, and clear any previous printed bill since new items were dispatched.
-            await DBServices.updateOrder(
-              existingRunning.id,
-              {
-                kotNo,
-                status: 'RUNNING',
-                billPrinted: false,
-                billNo: null,
-                auditLog: arrayUnion({
-                  action: 'KOT_SENT',
-                  message: `KOT #${kotNo} dispatched (${totalCount} item${totalCount === 1 ? '' : 's'})`,
-                  actorName: user?.name || 'Staff',
-                  actorRole: user?.role || undefined,
-                  timestamp: new Date().toISOString(),
-                }),
-                updatedAt: new Date(),
-              },
-              tenant?.id,
-              existingRunning.locationId || activeLocationId || undefined
-            );
+        const persistTask = (async () => {
+          try {
             if (tableNo !== 0) {
-              DBServices.updateTableBillPrinted(tableNo, false, undefined, tenant?.id, activeLocationId || undefined).catch(() => { });
+              DBServices.updateTableStatusByNo(tableNo, 'running', tenant?.id, activeLocationId || undefined).catch(() => { });
             }
-          } else if (tableNo !== 0) {
-            const nowIso = new Date().toISOString();
-            await DBServices.createOrder({
-              kotNo,
-              orderNumber: kotNo,
-              orderType,
-              tableNo,
-              captainId: user?.id || 'staff',
-              captainName: user?.name || 'Staff',
-              status: 'RUNNING',
-              paymentStatus: 'UNPAID',
-              items: cartItems.map(i => ({ ...i, sentQty: i.qty })),
-              auditLog: [
+            const { useOrderStore } = require('../../store/order.store');
+            const existingRunning = useOrderStore.getState().orders.find(
+              (o: any) => (o.status === 'RUNNING' || o.status === 'running') && Number(o.tableNo) === Number(tableNo)
+            );
+            if (existingRunning && existingRunning.id) {
+              await DBServices.updateOrder(
+                existingRunning.id,
                 {
-                  action: 'CREATED',
-                  message: `Order created & KOT #${kotNo} sent (${cartItems.reduce((s, i) => s + i.qty, 0)} items)`,
-                  actorName: user?.name || 'Staff',
-                  actorRole: user?.role || undefined,
-                  timestamp: nowIso,
+                  kotNo,
+                  status: 'RUNNING',
+                  billPrinted: false,
+                  billNo: null,
+                  auditLog: arrayUnion({
+                    action: 'KOT_SENT',
+                    message: `KOT #${kotNo} dispatched (${totalCount} item${totalCount === 1 ? '' : 's'}): ${itemsToDispatch.map(i => `${i.qty}x ${i.itemName}${i.variantName ? ` (${i.variantName})` : ''}`).join(', ')}`,
+                    actorName: user?.name || 'Staff',
+                    actorRole: user?.role || undefined,
+                    timestamp: new Date().toISOString(),
+                  }),
+                  updatedAt: new Date(),
                 },
-              ],
-              subtotal: cartItems.reduce((s, i) => s + i.price * i.qty, 0),
-              tax: 0,
-              totalAmount: cartItems.reduce((s, i) => s + i.price * i.qty, 0),
-              createdAt: new Date(),
-            }, tenant?.id, activeLocationId || undefined);
+                tenant?.id,
+                existingRunning.locationId || activeLocationId || undefined
+              );
+              if (tableNo !== 0) {
+                DBServices.updateTableBillPrinted(tableNo, false, undefined, tenant?.id, activeLocationId || undefined).catch(() => { });
+              }
+            } else if (tableNo !== 0) {
+              const nowIso = new Date().toISOString();
+              await DBServices.createOrder({
+                kotNo,
+                orderNumber: kotNo,
+                orderType,
+                tableNo,
+                captainId: user?.id || 'staff',
+                captainName: user?.name || 'Staff',
+                status: 'RUNNING',
+                paymentStatus: 'UNPAID',
+                items: cartSnapshot.map(i => ({ ...i, sentQty: i.qty })),
+                auditLog: [
+                  {
+                    action: 'CREATED',
+                    message: `Order created & KOT #${kotNo} sent (${cartSnapshot.reduce((s, i) => s + i.qty, 0)} items)`,
+                    actorName: user?.name || 'Staff',
+                    actorRole: user?.role || undefined,
+                    timestamp: nowIso,
+                  },
+                ],
+                subtotal: cartSnapshot.reduce((s, i) => s + i.price * i.qty, 0),
+                tax: 0,
+                totalAmount: cartSnapshot.reduce((s, i) => s + i.price * i.qty, 0),
+                createdAt: new Date(),
+              }, tenant?.id, activeLocationId || undefined);
+            }
+          } catch (persistErr) {
+            console.warn('KOT persist to Firestore failed (non-critical):', persistErr);
           }
-        } catch (persistErr) {
-          console.warn('KOT persist to Firestore failed (non-critical):', persistErr);
-        }
+        })();
 
-        // Build ESC/POS KOT buffer with orderType
+        // Build ESC/POS KOT buffer & print immediately in parallel via serialized + auto-retried queue
         const buffer = ESCPOSService.buildKOT(
           kotNo,
           tableNo,
@@ -374,44 +386,44 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
           orderType
         );
 
-        // Route print to Kitchen Printer (supports both USB & LAN with main printer fallback)
         const isKitchenUsb = settings.kitchenPrinterType === 'USB';
         const kitchenTarget = isKitchenUsb
           ? (settings.kitchenPrinterName || settings.printerName || 'POS-80')
           : (settings.kitchenIpAddress?.trim() || (settings.printerType === 'LAN' ? settings.ipAddress?.trim() : ''));
         const kitchenPort = settings.kitchenPort || settings.port || 9100;
-        const kitchenType = isKitchenUsb ? 'USB' : 'LAN';
+        const kitchenType: 'LAN' | 'USB' = isKitchenUsb ? 'USB' : 'LAN';
 
-        let printSuccess = false;
-        let printErrorMsg = '';
-
-        if (kitchenTarget) {
-          try {
-            await printerService.connect(kitchenTarget, kitchenPort, kitchenType);
-            await printerService.print(
-              buffer,
-              isKitchenUsb
-                ? { printerType: 'USB', printerName: kitchenTarget }
-                : { printerType: 'LAN', ip: kitchenTarget, port: kitchenPort }
-            );
-            await printerService.disconnect();
-            printSuccess = true;
-          } catch (printErr: any) {
-            console.warn('Kitchen thermal print error:', printErr);
-            printErrorMsg = printErr.message || 'Printer error';
+        const printTask = (async () => {
+          if (!kitchenTarget) {
+            toast.warning('KOT saved, but Kitchen Printer is not configured in Settings -> Thermal Printers.', 'Printer Missing');
+            return;
           }
-        } else {
-          printErrorMsg = 'Kitchen printer not configured. Go to Settings -> Thermal Printers.';
-        }
+          try {
+            await printerService.printReceiptOrKOT(buffer, kitchenTarget, kitchenPort, kitchenType);
+          } catch (printErr: any) {
+            console.warn('Kitchen thermal print error after retries:', printErr);
+            const isExpoGo = printErr?.message?.includes('Expo Go');
+            if (!isExpoGo) {
+              useToastStore.getState().showToast({
+                type: 'warning',
+                title: `Kitchen KOT #${kotNo} Print Failed`,
+                message: `${printErr?.message || 'Printer unreachable'} (${kitchenTarget}). Tap Retry.`,
+                duration: 15000,
+                actionLabel: 'Retry Print',
+                onAction: () => {
+                  printerService.printReceiptOrKOT(buffer, kitchenTarget, kitchenPort, kitchenType)
+                    .then(() => toast.success(`KOT #${kotNo} reprinted cleanly!`, 'KOT Printed'))
+                    .catch((reErr: any) => toast.error(reErr?.message || 'Still offline', 'Retry Failed'));
+                },
+              });
+            }
+          }
+        })();
 
-        if (!printSuccess && printErrorMsg) {
-          toast.warning(
-            `KOT #${kotNo} saved, but kitchen printer is offline: ${printErrorMsg}`,
-            'Printer Offline'
-          );
-        }
+        await Promise.allSettled([persistTask, printTask]);
       } catch (err: any) {
         console.warn('KOT dispatch background error:', err);
+        toast.error(err?.message || 'Could not dispatch KOT to kitchen.', 'KOT Dispatch Error');
       }
     })();
   };

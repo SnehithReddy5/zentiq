@@ -155,6 +155,7 @@ function printToNetworkPrinter(ip, port, dataArray) {
     socket.setTimeout(5000);
 
     socket.connect(targetPort, ip, () => {
+      try { socket.setNoDelay(true); } catch (_) { }
       const buffer = Buffer.from(dataArray);
       socket.write(buffer, (err) => {
         if (err) {
@@ -164,14 +165,14 @@ function printToNetworkPrinter(ip, port, dataArray) {
             reject(err);
           }
         } else {
-          // 50ms is enough for the kernel TCP buffer to drain to the printer
+          // 120ms ensures kernel TCP buffer drains large KOT slips cleanly before closing socket
           setTimeout(() => {
             if (!isFinished) {
               isFinished = true;
               try { socket.end(); } catch (e) { }
               resolve({ success: true, ip, port: targetPort });
             }
-        }, 50);
+        }, 120);
     }
       });
 });
@@ -269,9 +270,17 @@ const server = http.createServer(async (req, res) => {
             return r;
           } else {
             console.log('[Print Bridge] Dispatching LAN print job to ' + payload.ip + ':' + payload.port + ' (' + (payload.data?.length || 0) + ' bytes)...');
-            const r = await printToNetworkPrinter(payload.ip, payload.port, payload.data);
-            console.log('[Print Bridge] LAN print completed successfully on ' + payload.ip + ':' + payload.port);
-            return r;
+            try {
+              const r = await printToNetworkPrinter(payload.ip, payload.port, payload.data);
+              console.log('[Print Bridge] LAN print completed successfully on ' + payload.ip + ':' + payload.port);
+              return r;
+            } catch (firstErr) {
+              console.warn('[Print Bridge] Retrying LAN print job after transient error:', firstErr.message);
+              await new Promise((r) => setTimeout(r, 250));
+              const r2 = await printToNetworkPrinter(payload.ip, payload.port, payload.data);
+              console.log('[Print Bridge] LAN retry succeeded on ' + payload.ip + ':' + payload.port);
+              return r2;
+            }
           }
         });
 

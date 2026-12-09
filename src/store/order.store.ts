@@ -27,15 +27,19 @@ interface OrderState {
   setLoading: (isLoading: boolean) => void;
   subscribeToOrders: (specificLocationId?: string | null, customLimit?: number | null) => () => void;
   loadMoreOrders: () => void;
-  fetchTotalOrdersCount: (locationId?: string | null) => Promise<number>;
+  fetchTotalOrdersCount: (locationId?: string | null, forceRefresh?: boolean) => Promise<number>;
   resetOrders: () => void;
 }
 
-// Singleton listener state to prevent duplicate listeners
+// Singleton listener state to prevent duplicate listeners & redundant aggregate queries
 let activeOrdersUnsub: (() => void) | null = null;
 let currentSubscribedKey: string | null = null;
 let currentSubscribedLocId: string | null = null;
 let orderSubscribersCount = 0;
+let lastStatsFetchKey: string | null = null;
+let lastStatsFetchAt = 0;
+let inFlightStatsFetch: Promise<number> | null = null;
+const STATS_CACHE_TTL_MS = 60000;
 
 export const useOrderStore = create<OrderState>((set, get) => ({
   orders: [],
@@ -53,6 +57,9 @@ export const useOrderStore = create<OrderState>((set, get) => ({
     currentSubscribedKey = null;
     currentSubscribedLocId = null;
     orderSubscribersCount = 0;
+    lastStatsFetchKey = null;
+    lastStatsFetchAt = 0;
+    inFlightStatsFetch = null;
     set({
       orders: [],
       isLoading: false,
@@ -62,11 +69,20 @@ export const useOrderStore = create<OrderState>((set, get) => ({
     });
   },
 
-  fetchTotalOrdersCount: async (locationId?: string | null) => {
+  fetchTotalOrdersCount: async (locationId?: string | null, forceRefresh: boolean = false) => {
     const { tenant, activeLocationId, locations } = useTenantStore.getState();
     const targetLocId = locationId !== undefined ? locationId : activeLocationId;
     if (!tenant?.id) return 0;
 
+    const statsCacheKey = `${tenant.id}::${targetLocId || 'NONE'}`;
+    if (!forceRefresh && lastStatsFetchKey === statsCacheKey && Date.now() - lastStatsFetchAt < STATS_CACHE_TTL_MS) {
+      return get().totalOrdersCount ?? 0;
+    }
+    if (!forceRefresh && inFlightStatsFetch && lastStatsFetchKey === statsCacheKey) {
+      return inFlightStatsFetch;
+    }
+
+    lastStatsFetchKey = statsCacheKey;
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
 
@@ -121,72 +137,81 @@ export const useOrderStore = create<OrderState>((set, get) => ({
       };
     };
 
-    try {
-      let combined: ServerOrderStats & { todayCount: number };
+    const workPromise = (async () => {
+      try {
+        let combined: ServerOrderStats & { todayCount: number };
 
-      if (targetLocId === 'ALL') {
-        const activeLocs = locations.filter(l => l.status !== 'DISABLED');
-        if (activeLocs.length === 0) {
-          set({
-            totalOrdersCount: 0,
-            serverStats: { totalOrdersCount: 0, totalRevenue: 0, totalDiscount: 0, dineInCount: 0, pickupCount: 0, takeawayCount: 0, counterCount: 0, onlineCount: 0 },
-          });
-          return 0;
+        if (targetLocId === 'ALL') {
+          const activeLocs = locations.filter(l => l.status !== 'DISABLED');
+          if (activeLocs.length === 0) {
+            set({
+              totalOrdersCount: 0,
+              serverStats: { totalOrdersCount: 0, totalRevenue: 0, totalDiscount: 0, dineInCount: 0, pickupCount: 0, takeawayCount: 0, counterCount: 0, onlineCount: 0 },
+            });
+            lastStatsFetchAt = Date.now();
+            return 0;
+          }
+          const perLoc = await Promise.all(
+            activeLocs.map(loc =>
+              fetchColStats(collection(db, 'tenants', tenant.id, 'locations', loc.id, 'orders')).catch(() => ({
+                totalOrdersCount: 0, totalRevenue: 0, totalDiscount: 0, todayCount: 0,
+                dineInCount: 0, pickupCount: 0, takeawayCount: 0, counterCount: 0, onlineCount: 0,
+              }))
+            )
+          );
+          combined = perLoc.reduce(
+            (acc, cur) => ({
+              totalOrdersCount: acc.totalOrdersCount + cur.totalOrdersCount,
+              totalRevenue: acc.totalRevenue + cur.totalRevenue,
+              totalDiscount: acc.totalDiscount + cur.totalDiscount,
+              todayCount: acc.todayCount + cur.todayCount,
+              dineInCount: acc.dineInCount + cur.dineInCount,
+              pickupCount: acc.pickupCount + cur.pickupCount,
+              takeawayCount: acc.takeawayCount + cur.takeawayCount,
+              counterCount: acc.counterCount + cur.counterCount,
+              onlineCount: acc.onlineCount + cur.onlineCount,
+            }),
+            { totalOrdersCount: 0, totalRevenue: 0, totalDiscount: 0, todayCount: 0, dineInCount: 0, pickupCount: 0, takeawayCount: 0, counterCount: 0, onlineCount: 0 }
+          );
+        } else {
+          const effectiveLocId = targetLocId || (locations.length > 0 ? locations[0].id : null);
+          const colRef = effectiveLocId
+            ? collection(db, 'tenants', tenant.id, 'locations', effectiveLocId, 'orders')
+            : collection(db, 'tenants', tenant.id, 'orders');
+          combined = await fetchColStats(colRef);
         }
-        const perLoc = await Promise.all(
-          activeLocs.map(loc =>
-            fetchColStats(collection(db, 'tenants', tenant.id, 'locations', loc.id, 'orders')).catch(() => ({
-              totalOrdersCount: 0, totalRevenue: 0, totalDiscount: 0, todayCount: 0,
-              dineInCount: 0, pickupCount: 0, takeawayCount: 0, counterCount: 0, onlineCount: 0,
-            }))
-          )
-        );
-        combined = perLoc.reduce(
-          (acc, cur) => ({
-            totalOrdersCount: acc.totalOrdersCount + cur.totalOrdersCount,
-            totalRevenue: acc.totalRevenue + cur.totalRevenue,
-            totalDiscount: acc.totalDiscount + cur.totalDiscount,
-            todayCount: acc.todayCount + cur.todayCount,
-            dineInCount: acc.dineInCount + cur.dineInCount,
-            pickupCount: acc.pickupCount + cur.pickupCount,
-            takeawayCount: acc.takeawayCount + cur.takeawayCount,
-            counterCount: acc.counterCount + cur.counterCount,
-            onlineCount: acc.onlineCount + cur.onlineCount,
-          }),
-          { totalOrdersCount: 0, totalRevenue: 0, totalDiscount: 0, todayCount: 0, dineInCount: 0, pickupCount: 0, takeawayCount: 0, counterCount: 0, onlineCount: 0 }
-        );
-      } else {
-        const effectiveLocId = targetLocId || (locations.length > 0 ? locations[0].id : null);
-        const colRef = effectiveLocId
-          ? collection(db, 'tenants', tenant.id, 'locations', effectiveLocId, 'orders')
-          : collection(db, 'tenants', tenant.id, 'orders');
-        combined = await fetchColStats(colRef);
-      }
 
-      const { todayCount, ...statsOnly } = combined;
-      set({
-        totalOrdersCount: statsOnly.totalOrdersCount,
-        serverStats: statsOnly,
-      });
+        const { todayCount, ...statsOnly } = combined;
+        set({
+          totalOrdersCount: statsOnly.totalOrdersCount,
+          serverStats: statsOnly,
+        });
+        lastStatsFetchAt = Date.now();
 
-      // Auto-expand live window if a single day has more orders than currentLimit
-      const currentLim = get().currentLimit;
-      if (todayCount > currentLim) {
-        const expandedLimit = todayCount + 40;
-        set({ currentLimit: expandedLimit });
-        if (activeOrdersUnsub) {
-          activeOrdersUnsub();
-          activeOrdersUnsub = null;
-          orderSubscribersCount = 0;
+        // Expand live window with generous 150-order headroom so peak days don't repeatedly reset listeners
+        const currentLim = get().currentLimit;
+        if (todayCount > currentLim) {
+          const expandedLimit = Math.max(todayCount + 150, currentLim + 150);
+          set({ currentLimit: expandedLimit });
+          if (activeOrdersUnsub) {
+            activeOrdersUnsub();
+            activeOrdersUnsub = null;
+            orderSubscribersCount = 0;
+          }
+          get().subscribeToOrders(targetLocId, expandedLimit);
         }
-        get().subscribeToOrders(targetLocId, expandedLimit);
-      }
 
-      return statsOnly.totalOrdersCount;
-    } catch (e) {
-      console.warn('Error fetching total orders count:', e);
-      return 0;
-    }
+        return statsOnly.totalOrdersCount;
+      } catch (e) {
+        console.warn('Error fetching total orders count:', e);
+        return 0;
+      } finally {
+        inFlightStatsFetch = null;
+      }
+    })();
+
+    inFlightStatsFetch = workPromise;
+    return workPromise;
   },
 
   loadMoreOrders: () => {
@@ -216,12 +241,10 @@ export const useOrderStore = create<OrderState>((set, get) => ({
 
     const subKey = `${tenant.id}::${targetLocId || 'NONE'}::${orderLimit}`;
 
-    // Trigger server-side exact count & aggregates in background
-    get().fetchTotalOrdersCount(targetLocId);
-
-    // If already subscribed to this exact tenant + location + limit, increment subscriber count and reuse listener
+    // If already subscribed to this exact tenant + location + limit, reuse listener (stats refresh only if stale >60s)
     if (activeOrdersUnsub && currentSubscribedKey === subKey) {
       orderSubscribersCount++;
+      void get().fetchTotalOrdersCount(targetLocId, false);
       return () => {
         orderSubscribersCount--;
         if (orderSubscribersCount <= 0 && activeOrdersUnsub) {
@@ -233,6 +256,9 @@ export const useOrderStore = create<OrderState>((set, get) => ({
         }
       };
     }
+
+    // Trigger server-side count & aggregates cleanly on new listener subscription
+    void get().fetchTotalOrdersCount(targetLocId, true);
 
     // Clean up previous subscription if tenant or location changed
     if (activeOrdersUnsub) {

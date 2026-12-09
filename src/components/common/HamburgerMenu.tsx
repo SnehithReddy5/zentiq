@@ -25,6 +25,8 @@ import {
   Check
 } from 'lucide-react-native';
 import { Routes } from '../../constants/routes';
+import { openPrivacyPolicy } from '../../constants/legal';
+import { toast } from '../../utils/toast';
 import { useAuthStore } from '../../store/auth.store';
 import { useTenantStore } from '../../store/tenant.store';
 import { useThemeStore } from '../../store/theme.store';
@@ -379,9 +381,14 @@ export const HamburgerMenu = ({ isVisible, onClose }: HamburgerMenuProps) => {
 
           {/* Logout Footer */}
           <View className={`pt-4 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-            {/* App Version Row */}
+            {/* App Version & Privacy Policy Row */}
             <View className="flex-row items-center justify-between px-2 pb-3 mb-1">
-              <Text className="text-slate-500 text-xs font-medium">App Version</Text>
+              <TouchableOpacity
+                onPress={() => openPrivacyPolicy().catch(() => toast.info('Visit https://zentiq-b5d40.web.app/privacy-policy', 'Privacy Policy'))}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Text className="text-indigo-400 text-xs font-semibold underline">Privacy Policy</Text>
+              </TouchableOpacity>
               <View
                 className={`px-2.5 py-0.5 rounded-full border ${
                   isDark

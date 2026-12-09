@@ -33,6 +33,7 @@ import {
 import { db } from '../../services/firebase/config';
 import { doc, getDoc, setDoc, collection, collectionGroup, query, where, getDocs, limit } from 'firebase/firestore';
 import { DBServices } from '../../services/firebase/db';
+import { openPrivacyPolicy } from '../../constants/legal';
 import packageJson from '../../../package.json';
 
 export const LoginScreen = () => {
@@ -711,9 +712,14 @@ export const LoginScreen = () => {
                   <Text className={`text-[11px] ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
                     Branch-scoped security enabled
                   </Text>
-                  <Text className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Zentiq Cloud POS
-                  </Text>
+                  <TouchableOpacity
+                    onPress={() => openPrivacyPolicy().catch(() => toast.info('Visit https://zentiq-b5d40.web.app/privacy-policy', 'Privacy Policy'))}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Text className={`text-[11px] font-bold underline ${isDark ? 'text-indigo-400' : 'text-indigo-600'}`}>
+                      Privacy Policy
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               </View>
             </View>

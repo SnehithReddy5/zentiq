@@ -1,7 +1,7 @@
 import { useToastStore } from '../store/toast.store';
 
 export const toast = {
-  success: (message: string, title?: string, duration: number = 3500) => {
+  success: (message: string, title?: string, duration: number = 2500) => {
     useToastStore.getState().showToast({
       type: 'success',
       title: title || 'Success',
@@ -10,7 +10,7 @@ export const toast = {
     });
   },
 
-  error: (message: string, title?: string, duration: number = 6000) => {
+  error: (message: string, title?: string, duration: number = 5500) => {
     useToastStore.getState().showToast({
       type: 'error',
       title: title || 'Error',
@@ -19,7 +19,7 @@ export const toast = {
     });
   },
 
-  warning: (message: string, title?: string, duration: number = 5000) => {
+  warning: (message: string, title?: string, duration: number = 4500) => {
     useToastStore.getState().showToast({
       type: 'warning',
       title: title || 'Notice',
@@ -28,7 +28,7 @@ export const toast = {
     });
   },
 
-  info: (message: string, title?: string, duration: number = 4000) => {
+  info: (message: string, title?: string, duration: number = 3000) => {
     useToastStore.getState().showToast({
       type: 'info',
       title: title || 'Information',

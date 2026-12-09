@@ -110,12 +110,13 @@ export const HomeScreen = () => {
 
   const { todayOrders, todaySales } = React.useMemo(() => {
     const todayList = orders.filter(o => {
+      if (String(o.status || '').toUpperCase() === 'CANCELLED') return false;
       const raw: any = o.createdAt;
       if (!raw) return false;
       const t = raw.seconds !== undefined ? raw.seconds * 1000 : (typeof raw === 'number' ? raw : (raw instanceof Date ? raw.getTime() : (Date.parse(raw) || 0)));
       return t >= startOfTodayMs && t < endOfTodayMs;
     });
-    const sales = todayList.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    const sales = todayList.reduce((sum, o) => sum + (Number(o.totalAmount) || 0) + (Number(o.discount) || 0), 0);
     return { todayOrders: todayList, todaySales: sales };
   }, [orders, startOfTodayMs, endOfTodayMs]);
 
@@ -161,39 +162,36 @@ export const HomeScreen = () => {
 
   const handleAcceptOnlineOrder = async (order: any) => {
     try {
-      // Print Kitchen KOT if printer configured
       const isKitchenUsb = settings.kitchenPrinterType === 'USB';
       const kitchenTarget = isKitchenUsb
         ? (settings.kitchenPrinterName || settings.printerName || 'POS-80')
         : (settings.kitchenIpAddress?.trim() || (settings.printerType === 'LAN' ? settings.ipAddress?.trim() : ''));
       const kitchenPort = settings.kitchenPort || settings.port || 9100;
-      const kitchenType = isKitchenUsb ? 'USB' : 'LAN';
+      const kitchenType: 'LAN' | 'USB' = isKitchenUsb ? 'USB' : 'LAN';
 
       if (kitchenTarget) {
+        const buffer = ESCPOSService.buildKOT(
+          order.kotNo || order.orderNumber || 0,
+          0,
+          order.aggregatorPlatform || 'Online',
+          (order.items || []).map((it: any) => ({
+            itemName: it.itemName || it.name,
+            qty: it.qty || 1,
+            price: it.price || 0,
+            note: it.note
+          })),
+          `ONLINE ${order.aggregatorPlatform || 'ORDER'} #${order.aggregatorOrderId || ''}`,
+          order.orderType
+        );
         try {
-          await printerService.connect(kitchenTarget, kitchenPort, kitchenType);
-          const buffer = ESCPOSService.buildKOT(
-            order.kotNo || order.orderNumber || 0,
-            0,
-            order.aggregatorPlatform || 'Online',
-            (order.items || []).map((it: any) => ({
-              itemName: it.itemName || it.name,
-              qty: it.qty || 1,
-              price: it.price || 0,
-              note: it.note
-            })),
-            `ONLINE ${order.aggregatorPlatform || 'ORDER'} #${order.aggregatorOrderId || ''}`,
-            order.orderType
-          );
-          await printerService.print(
-            buffer,
-            isKitchenUsb
-              ? { printerType: 'USB', printerName: kitchenTarget }
-              : { printerType: 'LAN', ip: kitchenTarget, port: kitchenPort }
-          );
-          await printerService.disconnect();
+          await printerService.printReceiptOrKOT(buffer, kitchenTarget, kitchenPort, kitchenType);
         } catch (printErr: any) {
           console.warn('Printer warning in online order accept:', printErr?.message);
+          toast.warning(
+            `Online order #${order.aggregatorOrderId || order.kotNo} accepted, but kitchen printer failed: ${printErr?.message || 'offline'}`,
+            'Kitchen Printer Offline'
+          );
+          return;
         }
       }
 

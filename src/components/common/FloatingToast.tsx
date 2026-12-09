@@ -16,32 +16,32 @@ export const FloatingToast = () => {
     switch (type) {
       case 'error':
         return {
-          bg: 'bg-slate-900 border-rose-500/40 shadow-rose-950/50',
+          bg: 'bg-slate-900/95 border-rose-500/50 shadow-rose-950/50',
           titleColor: 'text-rose-400',
-          textColor: 'text-slate-300',
-          icon: <AlertTriangle size={18} color="#F43F5E" />,
+          textColor: 'text-slate-200',
+          icon: <AlertTriangle size={17} color="#F43F5E" />,
         };
       case 'success':
         return {
-          bg: 'bg-slate-900 border-emerald-500/40 shadow-emerald-950/50',
+          bg: 'bg-slate-900/95 border-emerald-500/50 shadow-emerald-950/50',
           titleColor: 'text-emerald-400',
-          textColor: 'text-slate-300',
-          icon: <CheckCircle size={18} color="#10B981" />,
+          textColor: 'text-slate-200',
+          icon: <CheckCircle size={17} color="#10B981" />,
         };
       case 'warning':
         return {
-          bg: 'bg-slate-900 border-amber-500/40 shadow-amber-950/50',
+          bg: 'bg-slate-900/95 border-amber-500/50 shadow-amber-950/50',
           titleColor: 'text-amber-400',
-          textColor: 'text-slate-300',
-          icon: <AlertCircle size={18} color="#F59E0B" />,
+          textColor: 'text-slate-200',
+          icon: <AlertCircle size={17} color="#F59E0B" />,
         };
       case 'info':
       default:
         return {
-          bg: 'bg-slate-900 border-indigo-500/40 shadow-indigo-950/50',
+          bg: 'bg-slate-900/95 border-indigo-500/50 shadow-indigo-950/50',
           titleColor: 'text-indigo-400',
-          textColor: 'text-slate-300',
-          icon: <Info size={18} color="#818CF8" />,
+          textColor: 'text-slate-200',
+          icon: <Info size={17} color="#818CF8" />,
         };
     }
   };
@@ -50,36 +50,39 @@ export const FloatingToast = () => {
 
   return (
     <View
+      pointerEvents="box-none"
       style={{
         position: (Platform.OS === 'web' ? 'fixed' : 'absolute') as any,
-        bottom: Math.max(insets.bottom + 16, 24),
-        left: 0,
-        right: 0,
+        top: Math.max(insets.top + 10, 14),
+        left: 12,
+        right: 12,
         alignItems: 'center',
         zIndex: 999999,
         elevation: 30,
-        pointerEvents: 'box-none',
+        pointerEvents: 'box-none' as any,
       }}
     >
       <View
-        className={`${theme.bg} border p-3.5 sm:p-4 rounded-2xl shadow-2xl flex-row items-center backdrop-blur-xl mx-4`}
+        pointerEvents="auto"
+        className={`${theme.bg} border px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl shadow-2xl flex-row items-center`}
         style={{
-          maxWidth: 480,
+          maxWidth: 460,
           width: '100%',
-          shadowOffset: { width: 0, height: 8 },
-          shadowOpacity: 0.6,
-          shadowRadius: 20,
+          shadowOffset: { width: 0, height: 6 },
+          shadowOpacity: 0.45,
+          shadowRadius: 16,
+          pointerEvents: 'auto' as any,
         }}
       >
-        <View className="mr-3">{theme.icon}</View>
+        <View className="mr-2.5 shrink-0">{theme.icon}</View>
 
-        <View className="flex-1 mr-2">
+        <View className="flex-1 mr-2 min-w-0">
           {Boolean(title) && (
-            <Text className={`${theme.titleColor} font-black text-sm mb-0.5`}>
+            <Text className={`${theme.titleColor} font-black text-xs sm:text-sm`} numberOfLines={1}>
               {title}
             </Text>
           )}
-          <Text className={`${theme.textColor} text-xs font-medium leading-relaxed`}>
+          <Text className={`${theme.textColor} text-xs font-medium leading-snug`} numberOfLines={3}>
             {message}
           </Text>
 
@@ -89,7 +92,7 @@ export const FloatingToast = () => {
                 onAction?.();
                 hideToast(id);
               }}
-              className="mt-2.5 self-start px-3 py-1 bg-white/10 border border-white/20 rounded-lg active:bg-white/20"
+              className="mt-2 self-start px-3 py-1 bg-white/15 border border-white/25 rounded-lg active:bg-white/25"
             >
               <Text className="text-white font-bold text-xs">{actionLabel}</Text>
             </TouchableOpacity>
@@ -98,10 +101,11 @@ export const FloatingToast = () => {
 
         <TouchableOpacity
           onPress={() => hideToast(id)}
-          hitSlop={{ top: 15, bottom: 15, left: 15, right: 15 }}
-          className="p-1 rounded-full bg-white/5 active:bg-white/20"
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          accessibilityLabel="Close notification"
+          className="p-1.5 rounded-full bg-white/10 active:bg-white/25 shrink-0"
         >
-          <X size={16} color="#94A3B8" />
+          <X size={14} color="#CBD5E1" />
         </TouchableOpacity>
       </View>
     </View>

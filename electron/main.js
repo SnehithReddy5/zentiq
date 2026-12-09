@@ -19,26 +19,30 @@ if (app && app.commandLine && typeof app.commandLine.appendSwitch === 'function'
 let mainWindow;
 let serverInstance = null;
 
-// Native TCP RAW ESC/POS Socket Print Function
-function printToNetworkPrinter(ip, port, dataArray) {
-  return new Promise((resolve, reject) => {
-    if (!ip) {
-      return reject(new Error('Printer IP address is required'));
+// Per-printer serial queue in Electron main process so concurrent KOT/Bill TCP writes never collide
+const printerQueues = new Map();
+function enqueuePrinterJob(queueKey, task) {
+  const prev = printerQueues.get(queueKey) || Promise.resolve();
+  const next = prev.then(task, task);
+  const tail = next.catch(() => {});
+  printerQueues.set(queueKey, tail);
+  tail.finally(() => {
+    if (printerQueues.get(queueKey) === tail) {
+      printerQueues.delete(queueKey);
     }
-    let buffer;
-    try {
-      buffer = Buffer.isBuffer(dataArray) ? dataArray : Buffer.from(dataArray || []);
-    } catch (bufErr) {
-      return reject(new Error('Invalid print data buffer: ' + bufErr.message));
-    }
+  });
+  return next;
+}
 
-    const targetPort = parseInt(port, 10) || 9100;
+function sendSingleTcpAttempt(ip, targetPort, buffer) {
+  return new Promise((resolve, reject) => {
     const socket = new net.Socket();
     let isFinished = false;
 
-    socket.setTimeout(3000);
+    socket.setTimeout(5000);
 
     socket.connect(targetPort, ip, () => {
+      try { socket.setNoDelay(true); } catch (_) { }
       socket.write(buffer, (err) => {
         if (err) {
           if (!isFinished) {
@@ -47,14 +51,14 @@ function printToNetworkPrinter(ip, port, dataArray) {
             reject(err);
           }
         } else {
-          // Fast 50ms drain wait for instant thermal receipt output
+          // 120ms drain grace ensures multi-item KOT bytes flush cleanly before socket closes
           setTimeout(() => {
             if (!isFinished) {
               isFinished = true;
               try { socket.end(); } catch (_) { }
               resolve({ success: true });
             }
-          }, 50);
+          }, 120);
         }
       });
     });
@@ -74,6 +78,33 @@ function printToNetworkPrinter(ip, port, dataArray) {
         reject(new Error('Connection timed out connecting to printer at ' + ip + ':' + targetPort));
       }
     });
+  });
+}
+
+// Native TCP RAW ESC/POS Socket Print Function (serialized per printer + auto retry)
+function printToNetworkPrinter(ip, port, dataArray) {
+  if (!ip) {
+    return Promise.reject(new Error('Printer IP address is required'));
+  }
+  let buffer;
+  try {
+    buffer = Buffer.isBuffer(dataArray) ? dataArray : Buffer.from(dataArray || []);
+  } catch (bufErr) {
+    return Promise.reject(new Error('Invalid print data buffer: ' + bufErr.message));
+  }
+
+  const targetPort = parseInt(port, 10) || 9100;
+  const queueKey = String(ip).trim() + ':' + targetPort;
+
+  return enqueuePrinterJob(queueKey, async () => {
+    try {
+      return await sendSingleTcpAttempt(String(ip).trim(), targetPort, buffer);
+    } catch (firstErr) {
+      await new Promise((r) => setTimeout(r, 250));
+      return await sendSingleTcpAttempt(String(ip).trim(), targetPort, buffer);
+    } finally {
+      await new Promise((r) => setTimeout(r, 100));
+    }
   });
 }
 

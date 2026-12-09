@@ -293,7 +293,7 @@ export const DBServices = {
     return locations;
   },
 
-  // 3. Monotonic Sequence Counter (Scoped, supports Continuous vs Daily Reset)
+  // 3. Monotonic Sequence Counter (Atomic transaction with fast offline/timeout fallback)
   async getNextSequenceNumber(tenantId?: string, locationId?: string): Promise<number> {
     const seqRef = (tenantId && locationId)
       ? doc(db, 'tenants', tenantId, 'locations', locationId, 'settings', 'sequence')
@@ -302,34 +302,51 @@ export const DBServices = {
     const now = new Date();
     const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
-    const docSnap = await getDoc(seqRef);
-    const data = docSnap.exists() ? docSnap.data() : {};
+    let fallbackMode: 'CONTINUOUS' | 'DAILY_RESET' = 'CONTINUOUS';
+    try {
+      const { usePrinterStore } = require('../../store/printer.store');
+      fallbackMode = usePrinterStore.getState().settings?.kotNumberMode || 'CONTINUOUS';
+    } catch (_) {}
 
-    let effectiveMode: 'CONTINUOUS' | 'DAILY_RESET' = data.kotNumberMode || 'CONTINUOUS';
-    if (!data.kotNumberMode) {
-      try {
-        const { usePrinterStore } = require('../../store/printer.store');
-        effectiveMode = usePrinterStore.getState().settings?.kotNumberMode || 'CONTINUOUS';
-      } catch (_) {}
-    }
+    const runTx = runTransaction(db, async (tx) => {
+      const docSnap = await tx.get(seqRef);
+      const data = docSnap.exists() ? docSnap.data() : {};
+      const effectiveMode: 'CONTINUOUS' | 'DAILY_RESET' = data.kotNumberMode || fallbackMode;
 
-    let nextSeq = 1;
-    if (docSnap.exists()) {
-      const prevVal = Number(data.value || 0);
-      const lastDate = String(data.lastDate || '');
-      if (effectiveMode === 'DAILY_RESET' && lastDate !== todayKey) {
-        nextSeq = 1;
-      } else {
-        nextSeq = prevVal + 1;
+      let nextSeq = 1;
+      if (docSnap.exists()) {
+        const prevVal = Number(data.value || 0);
+        const lastDate = String(data.lastDate || '');
+        if (effectiveMode === 'DAILY_RESET' && lastDate !== todayKey) {
+          nextSeq = 1;
+        } else {
+          nextSeq = prevVal + 1;
+        }
       }
-    }
 
-    await setDoc(seqRef, {
-      value: nextSeq,
-      lastDate: todayKey,
-      kotNumberMode: effectiveMode,
-    }, { merge: true });
-    return nextSeq;
+      tx.set(seqRef, {
+        value: nextSeq,
+        lastDate: todayKey,
+        kotNumberMode: effectiveMode,
+      }, { merge: true });
+
+      return nextSeq;
+    });
+
+    // Guard against slow network stalls so KOT printing never blocks indefinitely
+    let timeoutHandle: any = null;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutHandle = setTimeout(() => reject(new Error('Sequence number timeout')), 3500);
+    });
+
+    try {
+      return await Promise.race([runTx, timeoutPromise]);
+    } catch (err) {
+      console.warn('Atomic sequence fallback used due to slow/offline DB:', (err as any)?.message);
+      return Number(String(Date.now()).slice(-5));
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+    }
   },
 
   async updateSequenceSettings(
@@ -438,27 +455,36 @@ export const DBServices = {
       ? collection(db, 'tenants', tenantId, 'locations', locationId, 'tables')
       : collection(db, 'tables');
 
+    const payload = {
+      status,
+      ...(status === 'available' ? {
+        cartItems: [],
+        activeWaiterName: null,
+        activeWaiterId: null,
+        currentOrderId: null,
+        billRequested: false,
+        billRequestedAt: null,
+        billPrinted: false,
+        billPrintedAt: null,
+        billNo: null,
+      } : {}),
+      updatedAt: serverTimestamp()
+    };
+
+    try {
+      const { useTableStore } = require('../../store/table.store');
+      const cached = useTableStore.getState().tables.find((t: any) => Number(t.tableNo) === numericTableNo);
+      if (cached && cached.id) {
+        await updateDoc(doc(colRef, cached.id), payload);
+        return;
+      }
+    } catch (_) {}
+
     let snapshot = await getDocs(query(colRef, where('tableNo', '==', numericTableNo)));
     if (snapshot.empty) {
       snapshot = await getDocs(query(colRef, where('tableNo', '==', stringTableNo)));
     }
-    const updatePromises = snapshot.docs.map(d =>
-      updateDoc(d.ref, {
-        status,
-        ...(status === 'available' ? {
-          cartItems: [],
-          activeWaiterName: null,
-          activeWaiterId: null,
-          currentOrderId: null,
-          billRequested: false,
-          billRequestedAt: null,
-          billPrinted: false,
-          billPrintedAt: null,
-          billNo: null,
-        } : {}),
-        updatedAt: serverTimestamp()
-      })
-    );
+    const updatePromises = snapshot.docs.map(d => updateDoc(d.ref, payload));
     await Promise.all(updatePromises);
   },
 
@@ -469,18 +495,27 @@ export const DBServices = {
       ? collection(db, 'tenants', tenantId, 'locations', locationId, 'tables')
       : collection(db, 'tables');
 
+    const payload = {
+      billPrinted,
+      billPrintedAt: billPrinted ? serverTimestamp() : null,
+      ...(billNo !== undefined ? { billNo } : {}),
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      const { useTableStore } = require('../../store/table.store');
+      const cached = useTableStore.getState().tables.find((t: any) => Number(t.tableNo) === numericTableNo);
+      if (cached && cached.id) {
+        await updateDoc(doc(colRef, cached.id), payload);
+        return;
+      }
+    } catch (_) {}
+
     let snapshot = await getDocs(query(colRef, where('tableNo', '==', numericTableNo)));
     if (snapshot.empty) {
       snapshot = await getDocs(query(colRef, where('tableNo', '==', stringTableNo)));
     }
-    const updatePromises = snapshot.docs.map(d =>
-      updateDoc(d.ref, {
-        billPrinted,
-        billPrintedAt: billPrinted ? serverTimestamp() : null,
-        ...(billNo !== undefined ? { billNo } : {}),
-        updatedAt: serverTimestamp(),
-      })
-    );
+    const updatePromises = snapshot.docs.map(d => updateDoc(d.ref, payload));
     await Promise.all(updatePromises);
   },
 
@@ -694,9 +729,9 @@ export const DBServices = {
     });
     await setDoc(orderRef, sanitizedOrderPayload);
 
-    // Automatically deduct inventory stock for sold items
+    // Deduct inventory in the background so order creation & KOT/receipt printing never wait on sequential reads
     if (orderData.items && orderData.items.length > 0) {
-      await this.deductInventory(orderData.items, tenantId, locationId).catch(err =>
+      void this.deductInventory(orderData.items, tenantId, locationId).catch(err =>
         console.warn('Inventory deduction warning:', err)
       );
     }
@@ -705,33 +740,42 @@ export const DBServices = {
   },
 
   async deductInventory(items: OrderItem[], tenantId?: string, locationId?: string): Promise<void> {
+    // Aggregate total deduction per unique master item ID to avoid duplicate reads/writes
+    const deductionByItemId: Record<string, number> = {};
     for (const item of items) {
       const targetItemId = item.baseItemId || item.itemId;
       if (!targetItemId) continue;
-
-      const itemRef = (tenantId && locationId)
-        ? doc(db, 'tenants', tenantId, 'locations', locationId, 'menuItems', targetItemId)
-        : doc(db, 'menuItems', targetItemId);
-
-      try {
-        const snap = await getDoc(itemRef);
-        if (snap.exists()) {
-          const data = snap.data();
-          if (data.trackInventory && typeof data.stockQuantity === 'number') {
-            const deductionPerUnit = typeof item.portionDeduction === 'number' ? item.portionDeduction : 1;
-            const totalDeduction = (item.qty || 1) * deductionPerUnit;
-            const newStock = Math.max(0, data.stockQuantity - totalDeduction);
-            await updateDoc(itemRef, {
-              stockQuantity: Number(newStock.toFixed(3)),
-              isAvailable: newStock > 0,
-              updatedAt: serverTimestamp(),
-            });
-          }
-        }
-      } catch (err) {
-        console.warn(`Could not deduct inventory for item ${targetItemId}:`, err);
-      }
+      const deductionPerUnit = typeof item.portionDeduction === 'number' ? item.portionDeduction : 1;
+      const totalDeduction = (item.qty || 1) * deductionPerUnit;
+      deductionByItemId[targetItemId] = (deductionByItemId[targetItemId] || 0) + totalDeduction;
     }
+
+    const entries = Object.entries(deductionByItemId);
+    if (entries.length === 0) return;
+
+    await Promise.all(
+      entries.map(async ([targetItemId, totalDeduction]) => {
+        const itemRef = (tenantId && locationId)
+          ? doc(db, 'tenants', tenantId, 'locations', locationId, 'menuItems', targetItemId)
+          : doc(db, 'menuItems', targetItemId);
+        try {
+          const snap = await getDoc(itemRef);
+          if (snap.exists()) {
+            const data = snap.data();
+            if (data.trackInventory && typeof data.stockQuantity === 'number') {
+              const newStock = Math.max(0, data.stockQuantity - totalDeduction);
+              await updateDoc(itemRef, {
+                stockQuantity: Number(newStock.toFixed(3)),
+                isAvailable: newStock > 0,
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+        } catch (err) {
+          console.warn(`Could not deduct inventory for item ${targetItemId}:`, err);
+        }
+      })
+    );
   },
 
   async quickRestockItem(itemId: string, newStock: number, tenantId?: string, locationId?: string): Promise<void> {
@@ -983,10 +1027,6 @@ export const DBServices = {
 
       const numericTableNo = Number(tableNo);
       const stringTableNo = String(tableNo);
-      let snapshot = await getDocs(query(colRef, where('tableNo', '==', numericTableNo)));
-      if (snapshot.empty) {
-        snapshot = await getDocs(query(colRef, where('tableNo', '==', stringTableNo)));
-      }
       const isRunning = items.length > 0;
 
       let processedItems = items;
@@ -996,18 +1036,31 @@ export const DBServices = {
       } catch (_) { }
 
       const cleanItems = cleanFirestoreData(processedItems);
-      const updatePromises = snapshot.docs.map(d =>
-        updateDoc(d.ref, {
-          cartItems: cleanItems,
-          status: isRunning ? 'running' : 'available',
-          activeWaiterName: isRunning ? (currentUser?.name || 'Staff') : null,
-          activeWaiterId: isRunning ? (currentUser?.id || 'staff') : null,
-          ...(resetBillPrinted || !isRunning
-            ? { billPrinted: false, billPrintedAt: null, billNo: null }
-            : {}),
-          updatedAt: serverTimestamp()
-        })
-      );
+      const payload = {
+        cartItems: cleanItems,
+        status: isRunning ? 'running' : 'available',
+        activeWaiterName: isRunning ? (currentUser?.name || 'Staff') : null,
+        activeWaiterId: isRunning ? (currentUser?.id || 'staff') : null,
+        ...(resetBillPrinted || !isRunning
+          ? { billPrinted: false, billPrintedAt: null, billNo: null }
+          : {}),
+        updatedAt: serverTimestamp()
+      };
+
+      try {
+        const { useTableStore } = require('../../store/table.store');
+        const cached = useTableStore.getState().tables.find((t: any) => Number(t.tableNo) === numericTableNo);
+        if (cached && cached.id) {
+          await updateDoc(doc(colRef, cached.id), payload);
+          return;
+        }
+      } catch (_) {}
+
+      let snapshot = await getDocs(query(colRef, where('tableNo', '==', numericTableNo)));
+      if (snapshot.empty) {
+        snapshot = await getDocs(query(colRef, where('tableNo', '==', stringTableNo)));
+      }
+      const updatePromises = snapshot.docs.map(d => updateDoc(d.ref, payload));
       await Promise.all(updatePromises);
     } catch (err) {
       console.warn(`Error updating cart for Table ${tableNo}:`, err);

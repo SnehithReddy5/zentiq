@@ -47,6 +47,7 @@ import { ESCPOSService } from '../../services/printer/escpos.service';
 import { DBServices } from '../../services/firebase/db';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { OrderSummaryDownloadModal } from './OrderSummaryDownloadModal';
+import { OrderAuditLogModal, buildOrderAuditEntries } from './OrderAuditLogModal';
 import { Order } from '../../types/order.types';
 import { isAdminRole } from '../../utils/rbac';
 import { ReasonPromptModal } from '../../components/common/ReasonPromptModal';
@@ -717,10 +718,10 @@ export const RunningOrdersScreen = () => {
 
   // Modal & Reprint states
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
+  const [isAuditLogModalOpen, setAuditLogModalOpen] = useState(false);
   const [isDownloadModalOpen, setDownloadModalOpen] = useState(false);
   const [isReprinting, setIsReprinting] = useState(false);
   const [isReprintingKitchen, setIsReprintingKitchen] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [orderToCancel, setOrderToCancel] = useState<any | null>(null);
   const [isCancellingOrder, setIsCancellingOrder] = useState(false);
 
@@ -757,13 +758,13 @@ export const RunningOrdersScreen = () => {
     const cleanQ = q.replace(/^#/, '').trim();
 
     return orders.filter(o => {
-      // 1. Status Filter: In Orders History, only show settled & completed orders.
-      // Exclude running orders and active tables with pending bill requests.
+      // 1. Status Filter: In Orders History, show settled/completed and CANCELLED orders (excluded from revenue).
+      // Exclude active running orders and active tables with pending bill requests.
       const status = String(o.status || '').toUpperCase();
       if (status === 'RUNNING' || o.billRequested === true) {
         return false;
       }
-      const isSettledOrCompleted = status === 'COMPLETED' || status === 'SETTLED' || o.paymentStatus === 'PAID';
+      const isSettledOrCompleted = status === 'COMPLETED' || status === 'SETTLED' || status === 'CANCELLED' || o.paymentStatus === 'PAID';
       if (!isSettledOrCompleted) {
         return false;
       }
@@ -1244,8 +1245,7 @@ export const RunningOrdersScreen = () => {
         order.discount || 0
       );
       await printerService.printReceiptOrKOT(buffer, mainTarget, targetPort, isUsb ? 'USB' : 'LAN');
-      setToastMessage(`Receipt for Bill #${order.orderNumber || order.kotNo || order.id.slice(0, 6)} reprinted!`);
-      setTimeout(() => setToastMessage(null), 3500);
+      toast.success(`Receipt for Bill #${order.orderNumber || order.kotNo || order.id.slice(0, 6)} reprinted!`, 'Bill Printed');
     } catch (e: any) {
       toast.error(`Could not connect to billing printer at ${mainTarget}: ${e.message}`, 'Printer Error');
     } finally {
@@ -1278,8 +1278,7 @@ export const RunningOrdersScreen = () => {
         order.orderType || (order.tableNo ? 'DINE_IN' : 'PICKUP')
       );
       await printerService.printReceiptOrKOT(buffer, kitchenTarget, kitchenPort, kitchenType);
-      setToastMessage(`Kitchen KOT reprinted successfully!`);
-      setTimeout(() => setToastMessage(null), 3500);
+      toast.success('Kitchen KOT reprinted successfully!', 'KOT Printed');
     } catch (e: any) {
       toast.error(`Failed to print KOT: ${e.message}`, 'Kitchen Printer Error');
     } finally {
@@ -1500,19 +1499,6 @@ export const RunningOrdersScreen = () => {
         }
       />
 
-      {/* Floating Success Toast */}
-      {toastMessage && (
-        <View className="absolute top-16 left-6 right-6 z-50 bg-emerald-500 p-3.5 rounded-2xl shadow-xl flex-row items-center justify-between">
-          <View className="flex-row items-center flex-1">
-            <CheckCircle2 size={18} color="white" />
-            <Text className="text-white font-bold text-xs ml-2">{toastMessage}</Text>
-          </View>
-          <TouchableOpacity onPress={() => setToastMessage(null)}>
-            <X size={16} color="white" />
-          </TouchableOpacity>
-        </View>
-      )}
-
       {/* Top Filter & Search Bar */}
       <View className={`border-b px-4 py-3 gap-2.5 ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
         {/* Branch Selector Pill if Multi-Branch */}
@@ -1681,14 +1667,20 @@ export const RunningOrdersScreen = () => {
           animationType="fade"
           hardwareAccelerated
           statusBarTranslucent
-          onRequestClose={() => setSelectedOrder(null)}
+          onRequestClose={() => {
+            setAuditLogModalOpen(false);
+            setSelectedOrder(null);
+          }}
         >
           <SafeAreaView className="flex-1 bg-[#0B1120]">
             {/* Modal Header matching KOTApp */}
             <View className="flex-row items-center justify-between px-4 py-4 bg-slate-900 border-b border-slate-800 shadow-sm">
               <View className="flex-row items-center">
                 <TouchableOpacity
-                  onPress={() => setSelectedOrder(null)}
+                  onPress={() => {
+                    setAuditLogModalOpen(false);
+                    setSelectedOrder(null);
+                  }}
                   hitSlop={{ top: 20, bottom: 20, left: 20, right: 20 }}
                   className="p-2 bg-slate-800 rounded-full"
                 >
@@ -1698,6 +1690,16 @@ export const RunningOrdersScreen = () => {
               </View>
 
               <View className="flex-row items-center gap-2">
+                <TouchableOpacity
+                  onPress={() => setAuditLogModalOpen(true)}
+                  className="px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/40 flex-row items-center active:opacity-80"
+                >
+                  <History size={12} color="#818CF8" />
+                  <Text className="text-indigo-300 text-xs font-bold ml-1">
+                    Log ({buildOrderAuditEntries(selectedOrder).length})
+                  </Text>
+                </TouchableOpacity>
+
                 <View className={`px-3 py-1 rounded-full ${
                     selectedOrder.orderType === 'ONLINE_ZOMATO'
                       ? 'bg-rose-500/20 border border-rose-500/40'
@@ -1728,7 +1730,7 @@ export const RunningOrdersScreen = () => {
               </View>
             </View>
 
-            <ScrollView className="flex-1 px-4 py-4" contentContainerStyle={{ paddingBottom: 60 }}>
+            <ScrollView className="flex-1 px-4 py-4" contentContainerStyle={{ paddingBottom: 24 }}>
               {selectedOrder.billRequested && (
                 <View className="bg-amber-950/60 border border-amber-500/50 p-4 rounded-3xl mb-4 flex-row items-center justify-between">
                   <View className="flex-1 mr-3">
@@ -1971,181 +1973,140 @@ export const RunningOrdersScreen = () => {
                 );
               })()}
 
-              {/* Removed Items Log Card */}
-              {Array.isArray(selectedOrder.removedItems) && selectedOrder.removedItems.length > 0 && (
-                <View className="bg-rose-950/30 p-5 rounded-3xl border border-rose-500/30 shadow-sm mb-4">
-                  <View className="flex-row items-center justify-between mb-3">
-                    <Text className="text-[10px] text-rose-300 font-black uppercase tracking-wider">
-                      Removed / Reduced Items ({selectedOrder.removedItems.length})
-                    </Text>
-                    <Ban size={13} color="#FB7185" />
-                  </View>
-                  {selectedOrder.removedItems.map((rem: any, idx: number) => (
-                    <View key={idx} className="py-2.5 border-b border-rose-500/20 last:border-b-0">
-                      <View className="flex-row justify-between items-start">
-                        <View className="flex-1 mr-3">
-                          <Text className="text-rose-200 text-xs font-bold">
-                            -{rem.removedQty || 1}x {rem.itemName}{rem.variantName ? ` (${rem.variantName})` : ''}
-                          </Text>
-                          <Text className="text-rose-300/90 text-[11px] mt-0.5">
-                            Reason: {rem.reason || 'Not specified'}
-                          </Text>
-                          <Text className="text-slate-400 text-[10px] mt-0.5">
-                            By {rem.removedBy || 'Staff'}{rem.removedByRole ? ` (${rem.removedByRole})` : ''} • {formatOrderDate(rem.removedAt)}
-                          </Text>
-                        </View>
-                        <Text className="text-rose-300 font-bold text-xs">
-                          -₹{Number((rem.price || 0) * (rem.removedQty || 1)).toFixed(2)}
-                        </Text>
-                      </View>
-                    </View>
-                  ))}
-                </View>
-              )}
-
-              {/* Complete Order Audit Log Card */}
+              {/* Compact Order Activity & Removals Summary (Opens virtualized Log Modal for 100+ entries) */}
               {(() => {
-                const rawAudit: any[] = Array.isArray(selectedOrder.auditLog) && selectedOrder.auditLog.length > 0
-                  ? selectedOrder.auditLog
-                  : [
-                      {
-                        action: 'CREATED',
-                        message: `Order punched by ${selectedOrder.captainName || 'Staff'}`,
-                        actorName: selectedOrder.captainName || 'Staff',
-                        timestamp: selectedOrder.createdAt,
-                      },
-                      ...(selectedOrder.billPrinted
-                        ? [{
-                            action: 'BILL_PRINTED',
-                            message: `Bill #${selectedOrder.billNo || selectedOrder.orderNumber || ''} printed`,
-                            actorName: selectedOrder.captainName || 'Staff',
-                            timestamp: selectedOrder.billPrintedAt || selectedOrder.updatedAt || selectedOrder.createdAt,
-                          }]
-                        : []),
-                      ...(String(selectedOrder.status || '').toUpperCase() === 'COMPLETED'
-                        ? [{
-                            action: 'SETTLED',
-                            message: 'Order settled / completed',
-                            actorName: selectedOrder.captainName || 'Staff',
-                            timestamp: selectedOrder.updatedAt || selectedOrder.createdAt,
-                          }]
-                        : []),
-                      ...(String(selectedOrder.status || '').toUpperCase() === 'CANCELLED'
-                        ? [{
-                            action: 'CANCELLED',
-                            message: 'Order cancelled',
-                            reason: selectedOrder.cancelReason,
-                            actorName: selectedOrder.cancelledBy || 'Admin',
-                            actorRole: selectedOrder.cancelledByRole,
-                            timestamp: selectedOrder.cancelledAt || selectedOrder.updatedAt || selectedOrder.createdAt,
-                          }]
-                        : []),
-                    ];
+                const entries = buildOrderAuditEntries(selectedOrder);
+                const removedCount = entries.filter(e => e.category === 'REMOVALS').length;
+                const addedCount = entries.filter(e => e.category === 'ADDITIONS').length;
+                const latest = entries[entries.length - 1];
                 return (
-                  <View className="bg-slate-900 p-5 rounded-3xl border border-slate-800 shadow-sm mb-4">
-                    <View className="flex-row items-center justify-between mb-3">
-                      <Text className="text-[10px] text-indigo-300 font-black uppercase tracking-wider">
-                        Complete Order Audit Log ({rawAudit.length})
-                      </Text>
-                      <History size={13} color="#818CF8" />
-                    </View>
-                    {rawAudit.map((entry: any, idx: number) => (
-                      <View key={idx} className="py-2.5 border-b border-slate-800/80 last:border-b-0">
-                        <View className="flex-row items-center justify-between mb-0.5">
-                          <Text className="text-indigo-300 text-[10px] font-black uppercase tracking-wider">
-                            {entry.action || 'EVENT'}
-                          </Text>
-                          <Text className="text-slate-500 text-[10px] font-medium">
-                            {formatOrderDate(entry.timestamp)}
-                          </Text>
-                        </View>
-                        <Text className="text-slate-200 text-xs font-semibold">{entry.message}</Text>
-                        {entry.reason ? (
-                          <Text className="text-rose-300 text-[11px] mt-0.5">Reason: {entry.reason}</Text>
-                        ) : null}
-                        <Text className="text-slate-400 text-[10px] mt-0.5">
-                          Actor: {entry.actorName || 'Staff'}{entry.actorRole ? ` (${entry.actorRole})` : ''}
+                  <TouchableOpacity
+                    onPress={() => setAuditLogModalOpen(true)}
+                    activeOpacity={0.85}
+                    className="bg-slate-900 p-4 rounded-3xl border border-indigo-500/30 shadow-sm mb-2"
+                  >
+                    <View className="flex-row items-center justify-between mb-2">
+                      <View className="flex-row items-center">
+                        <History size={15} color="#818CF8" />
+                        <Text className="text-indigo-300 text-xs font-black uppercase tracking-wider ml-1.5">
+                          Order Activity & Removals Log ({entries.length})
                         </Text>
                       </View>
-                    ))}
-                  </View>
+                      <Text className="text-indigo-400 text-xs font-bold">Open Full Log →</Text>
+                    </View>
+
+                    <View className="flex-row flex-wrap gap-1.5 mb-2">
+                      <View className="px-2 py-0.5 rounded-lg bg-slate-800 border border-slate-700">
+                        <Text className="text-slate-300 text-[10px] font-bold">{entries.length} Total Events</Text>
+                      </View>
+                      {addedCount > 0 && (
+                        <View className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30">
+                          <Text className="text-emerald-300 text-[10px] font-bold">+{addedCount} Added</Text>
+                        </View>
+                      )}
+                      {removedCount > 0 && (
+                        <View className="px-2 py-0.5 rounded-lg bg-rose-500/15 border border-rose-500/30">
+                          <Text className="text-rose-300 text-[10px] font-bold">-{removedCount} Removed / Reduced</Text>
+                        </View>
+                      )}
+                    </View>
+
+                    {latest && (
+                      <Text className="text-slate-400 text-[11px]" numberOfLines={2}>
+                        Latest: <Text className="text-slate-200 font-semibold">{latest.action}</Text> — {latest.message}
+                        {latest.reason ? ` (${latest.reason})` : ''}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
                 );
               })()}
+            </ScrollView>
 
-              {/* Order Lifecycle Actions: Food Ready / Complete & Admin-only Cancel */}
-              {((selectedOrder.status === 'RUNNING' || selectedOrder.status === 'running') || (isClientAdmin && String(selectedOrder.status || '').toUpperCase() !== 'CANCELLED')) && (
-                <View className="mb-3 space-y-2">
-                  {(selectedOrder.status === 'RUNNING' || selectedOrder.status === 'running') && (
-                    <TouchableOpacity
-                      onPress={() => handleMarkFoodReady(selectedOrder)}
-                      className="w-full bg-emerald-600 active:bg-emerald-700 py-3.5 rounded-2xl flex-row items-center justify-center shadow-lg shadow-emerald-600/30"
-                    >
-                      <CheckCircle2 size={18} color="white" />
-                      <Text className="text-white font-black text-sm ml-2">
-                        {selectedOrder.orderType?.includes('ONLINE') ? '✅ Food Ready • Hand to Rider' : '✅ Mark Order Complete'}
+            {/* Sticky Pinned Action Footer — Always 1-tap accessible even with 100+ logs */}
+            <View
+              className="px-4 pt-3 bg-slate-900 border-t border-slate-800"
+              style={{ paddingBottom: Math.max(insets.bottom + 10, 14) }}
+            >
+              <View className="flex-row gap-2.5 mb-2">
+                <TouchableOpacity
+                  onPress={() => (selectedOrder.status === 'RUNNING' || selectedOrder.status === 'running') ? handleSettleAndClearOrder(selectedOrder) : handleReprintBill(selectedOrder)}
+                  disabled={isReprinting}
+                  className="flex-1 bg-emerald-600 py-3.5 rounded-2xl flex-row items-center justify-center active:opacity-80 shadow-lg shadow-emerald-600/30"
+                >
+                  {isReprinting ? (
+                    <ActivityIndicator size="small" color="white" />
+                  ) : (
+                    <View className="flex-row items-center justify-center px-1">
+                      <Printer size={17} color="white" />
+                      <Text className="text-white font-black text-xs sm:text-sm ml-1.5" numberOfLines={1}>
+                        {(selectedOrder.status === 'RUNNING' || selectedOrder.status === 'running') ? 'Settle & Free Table' : 'Reprint Bill'}
                       </Text>
-                    </TouchableOpacity>
+                    </View>
                   )}
-
-                  {isClientAdmin && String(selectedOrder.status || '').toUpperCase() !== 'CANCELLED' && (
-                    <TouchableOpacity
-                      onPress={() => handleCancelOrder(selectedOrder)}
-                      className="w-full bg-rose-500/15 border border-rose-500/30 active:bg-rose-500/25 py-2.5 rounded-2xl flex-row items-center justify-center"
-                    >
-                      <XCircle size={15} color="#FB7185" />
-                      <Text className="text-rose-300 font-bold text-xs ml-1.5">
-                        {selectedOrder.orderType?.includes('ONLINE') ? 'Cancel Online Order (Admin)' : 'Cancel Order (Admin)'}
-                      </Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              )}
-
-              {/* Thermal Reprint Action Buttons */}
-              <View className="gap-3 mt-2">
-                <View className="flex-row gap-3">
-                  <TouchableOpacity
-                    onPress={() => (selectedOrder.status === 'RUNNING' || selectedOrder.status === 'running') ? handleSettleAndClearOrder(selectedOrder) : handleReprintBill(selectedOrder)}
-                    disabled={isReprinting}
-                    className="flex-1 bg-emerald-600 py-4 rounded-2xl flex-row items-center justify-center active:opacity-80 shadow-lg shadow-emerald-600/30"
-                  >
-                    {isReprinting ? (
-                      <ActivityIndicator size="small" color="white" />
-                    ) : (
-                      <View className="flex-row items-center justify-center">
-                        <Printer size={18} color="white" />
-                        <Text className="text-white font-black text-sm ml-2">{selectedOrder.status === 'RUNNING' || selectedOrder.status === 'running' ? '🖨️ Settle Bill & Free Table' : 'Reprint Bill Receipt'}</Text>
-                      </View>
-                    )}
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    onPress={() => handleReprintKitchenKOT(selectedOrder)}
-                    disabled={isReprintingKitchen}
-                    className="flex-1 bg-amber-600/20 border border-amber-500/40 py-4 rounded-2xl flex-row items-center justify-center active:opacity-80"
-                  >
-                    {isReprintingKitchen ? (
-                      <ActivityIndicator size="small" color="#F59E0B" />
-                    ) : (
-                      <View className="flex-row items-center justify-center">
-                        <Utensils size={18} color="#FBBF24" />
-                        <Text className="text-amber-300 font-black text-sm ml-2">{selectedOrder.orderType?.includes('ONLINE') ? 'Print Kitchen KOT' : 'Reprint KOT'}</Text>
-                      </View>
-                    )}
-                  </TouchableOpacity>
-                </View>
+                </TouchableOpacity>
 
                 <TouchableOpacity
-                  onPress={() => setSelectedOrder(null)}
-                  className="bg-slate-800 py-3 rounded-2xl items-center"
+                  onPress={() => handleReprintKitchenKOT(selectedOrder)}
+                  disabled={isReprintingKitchen}
+                  className="flex-1 bg-amber-600/20 border border-amber-500/40 py-3.5 rounded-2xl flex-row items-center justify-center active:opacity-80"
                 >
-                  <Text className="text-slate-400 font-bold text-xs">Close Details</Text>
+                  {isReprintingKitchen ? (
+                    <ActivityIndicator size="small" color="#F59E0B" />
+                  ) : (
+                    <View className="flex-row items-center justify-center px-1">
+                      <Utensils size={17} color="#FBBF24" />
+                      <Text className="text-amber-300 font-black text-xs sm:text-sm ml-1.5" numberOfLines={1}>
+                        {selectedOrder.orderType?.includes('ONLINE') ? 'Print KOT' : 'Reprint KOT'}
+                      </Text>
+                    </View>
+                  )}
                 </TouchableOpacity>
               </View>
-            </ScrollView>
+
+              <View className="flex-row items-center gap-2">
+                {(selectedOrder.status === 'RUNNING' || selectedOrder.status === 'running') && (
+                  <TouchableOpacity
+                    onPress={() => handleMarkFoodReady(selectedOrder)}
+                    className="flex-1 bg-emerald-500/15 border border-emerald-500/30 py-2.5 rounded-xl flex-row items-center justify-center"
+                  >
+                    <CheckCircle2 size={14} color="#34D399" />
+                    <Text className="text-emerald-300 font-bold text-xs ml-1" numberOfLines={1}>
+                      {selectedOrder.orderType?.includes('ONLINE') ? 'Food Ready' : 'Complete'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                {isClientAdmin && String(selectedOrder.status || '').toUpperCase() !== 'CANCELLED' && (
+                  <TouchableOpacity
+                    onPress={() => handleCancelOrder(selectedOrder)}
+                    className="flex-1 bg-rose-500/15 border border-rose-500/30 py-2.5 rounded-xl flex-row items-center justify-center"
+                  >
+                    <XCircle size={14} color="#FB7185" />
+                    <Text className="text-rose-300 font-bold text-xs ml-1" numberOfLines={1}>Cancel Order</Text>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  onPress={() => {
+                    setAuditLogModalOpen(false);
+                    setSelectedOrder(null);
+                  }}
+                  className="px-4 bg-slate-800 py-2.5 rounded-xl items-center justify-center"
+                >
+                  <Text className="text-slate-300 font-bold text-xs">Close</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
           </SafeAreaView>
         </Modal>
       )}
+
+      {/* Virtualized Full Order Activity & Removals Log Modal */}
+      <OrderAuditLogModal
+        visible={isAuditLogModalOpen && !!selectedOrder}
+        order={selectedOrder}
+        onClose={() => setAuditLogModalOpen(false)}
+      />
 
       {/* Vasudha Order Summary Excel Download Modal */}
       {isDownloadModalOpen && (
