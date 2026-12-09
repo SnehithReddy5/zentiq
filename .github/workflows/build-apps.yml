@@ -159,15 +159,19 @@ jobs:
             echo "apksigner or keystore not found, skipping explicit sign"
           fi
 
-          # Sign the Play Store AAB with release.keystore using jarsigner
+          # Strip any existing Gradle/debug signature files so the Play Store AAB has strictly ONE certificate chain
           if [ -f dist-android/Zentiq-POS.aab ] && [ -f credentials/release.keystore ]; then
-            echo "Signing AAB with release.keystore..."
+            echo "Stripping any prior META-INF signatures and signing AAB once with release.keystore..."
+            zip -d dist-android/Zentiq-POS.aab 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' || true
             jarsigner -sigalg SHA256withRSA -digestalg SHA-256 \
               -keystore credentials/release.keystore \
               -storepass zentiq123 \
               -keypass zentiq123 \
               dist-android/Zentiq-POS.aab zentiq
             jarsigner -verify dist-android/Zentiq-POS.aab
+            SIG_COUNT=$(unzip -Z1 dist-android/Zentiq-POS.aab | grep -E '^META-INF/.*\.(RSA|DSA|EC)$' | wc -l)
+            echo "Certificate count in AAB META-INF: $SIG_COUNT"
+            test "$SIG_COUNT" -eq 1
           fi
 
           ls -lh dist-android/
