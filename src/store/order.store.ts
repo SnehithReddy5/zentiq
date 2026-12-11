@@ -4,7 +4,8 @@ import { collection, onSnapshot, query, orderBy, limit, where, getCountFromServe
 import { db } from '../services/firebase/config';
 import { useTenantStore } from './tenant.store';
 
-const DEFAULT_LIVE_ORDER_LIMIT = 150;
+// Initial lightweight live window (auto-expands if Today has >150 orders; All Orders loads full history)
+const DEFAULT_LIVE_ORDER_LIMIT: number | null = 150;
 
 export interface ServerOrderStats {
   totalOrdersCount: number;
@@ -22,11 +23,12 @@ interface OrderState {
   isLoading: boolean;
   totalOrdersCount: number | null;
   serverStats: ServerOrderStats | null;
-  currentLimit: number;
+  currentLimit: number | null;
   setOrders: (orders: Order[]) => void;
   setLoading: (isLoading: boolean) => void;
   subscribeToOrders: (specificLocationId?: string | null, customLimit?: number | null) => () => void;
   loadMoreOrders: () => void;
+  loadAllOrders: (specificLocationId?: string | null) => void;
   fetchTotalOrdersCount: (locationId?: string | null, forceRefresh?: boolean) => Promise<number>;
   resetOrders: () => void;
 }
@@ -51,7 +53,7 @@ export const useOrderStore = create<OrderState>((set, get) => ({
   setLoading: (isLoading) => set({ isLoading }),
   resetOrders: () => {
     if (activeOrdersUnsub) {
-      try { activeOrdersUnsub(); } catch (_) {}
+      try { activeOrdersUnsub(); } catch (_) { }
       activeOrdersUnsub = null;
     }
     currentSubscribedKey = null;
@@ -102,7 +104,7 @@ export const useOrderStore = create<OrderState>((set, get) => ({
         swigC,
       ] = await Promise.all([
         getAggregateFromServer(colRef, { c: count(), r: sum('totalAmount'), d: sum('discount') }).catch(() => null),
-        getAggregateFromServer(query(colRef, where('status', '==', 'CANCELLED')), { c: count(), r: sum('totalAmount'), d: sum('discount') }).catch(() => null),
+        getAggregateFromServer(query(colRef, where('status', 'in', ['CANCELLED', 'cancelled', 'RUNNING', 'running'])), { c: count(), r: sum('totalAmount'), d: sum('discount') }).catch(() => null),
         getCountFromServer(query(colRef, where('createdAt', '>=', startOfToday))).catch(() => null),
         getCountFromServer(query(colRef, where('orderType', '==', 'DINE_IN'))).catch(() => null),
         getCountFromServer(query(colRef, where('orderType', '==', 'dine-in'))).catch(() => null),
@@ -140,6 +142,7 @@ export const useOrderStore = create<OrderState>((set, get) => ({
     const workPromise = (async () => {
       try {
         let combined: ServerOrderStats & { todayCount: number };
+        let maxBranchTodayCount = 0;
 
         if (targetLocId === 'ALL') {
           const activeLocs = locations.filter(l => l.status !== 'DISABLED');
@@ -159,6 +162,7 @@ export const useOrderStore = create<OrderState>((set, get) => ({
               }))
             )
           );
+          maxBranchTodayCount = perLoc.reduce((m, cur) => Math.max(m, cur.todayCount), 0);
           combined = perLoc.reduce(
             (acc, cur) => ({
               totalOrdersCount: acc.totalOrdersCount + cur.totalOrdersCount,
@@ -179,6 +183,7 @@ export const useOrderStore = create<OrderState>((set, get) => ({
             ? collection(db, 'tenants', tenant.id, 'locations', effectiveLocId, 'orders')
             : collection(db, 'tenants', tenant.id, 'orders');
           combined = await fetchColStats(colRef);
+          maxBranchTodayCount = combined.todayCount;
         }
 
         const { todayCount, ...statsOnly } = combined;
@@ -188,10 +193,10 @@ export const useOrderStore = create<OrderState>((set, get) => ({
         });
         lastStatsFetchAt = Date.now();
 
-        // Expand live window with generous 150-order headroom so peak days don't repeatedly reset listeners
+        // Expand live window if any branch's Today count reaches/exceeds current numeric limit
         const currentLim = get().currentLimit;
-        if (todayCount > currentLim) {
-          const expandedLimit = Math.max(todayCount + 150, currentLim + 150);
+        if (currentLim !== null && maxBranchTodayCount >= currentLim) {
+          const expandedLimit = Math.max(maxBranchTodayCount + 150, currentLim + 150);
           set({ currentLimit: expandedLimit });
           if (activeOrdersUnsub) {
             activeOrdersUnsub();
@@ -215,8 +220,9 @@ export const useOrderStore = create<OrderState>((set, get) => ({
   },
 
   loadMoreOrders: () => {
-    const current = get().currentLimit || DEFAULT_LIVE_ORDER_LIMIT;
-    const nextLimit = current + 250;
+    const current = get().currentLimit;
+    if (current === null) return;
+    const nextLimit = current + 500;
     set({ currentLimit: nextLimit });
     if (activeOrdersUnsub) {
       activeOrdersUnsub();
@@ -227,24 +233,43 @@ export const useOrderStore = create<OrderState>((set, get) => ({
     get().subscribeToOrders(loc, nextLimit);
   },
 
+  loadAllOrders: (specificLocationId?: string | null) => {
+    if (get().currentLimit === null && activeOrdersUnsub) {
+      return;
+    }
+    set({ currentLimit: null });
+    if (activeOrdersUnsub) {
+      activeOrdersUnsub();
+      activeOrdersUnsub = null;
+      orderSubscribersCount = 0;
+    }
+    const loc = specificLocationId !== undefined
+      ? specificLocationId
+      : (currentSubscribedLocId === 'NONE' ? undefined : (currentSubscribedLocId || undefined));
+    get().subscribeToOrders(loc, null);
+  },
+
   subscribeToOrders: (specificLocationId?: string | null, customLimit?: number | null) => {
     const { tenant, activeLocationId, locations } = useTenantStore.getState();
     const targetLocId = specificLocationId !== undefined ? specificLocationId : activeLocationId;
     const isNewTenant = Boolean(tenant?.id && currentSubscribedKey && !currentSubscribedKey.startsWith(`${tenant.id}::`));
-    const baseLimit = isNewTenant ? DEFAULT_LIVE_ORDER_LIMIT : (get().currentLimit || DEFAULT_LIVE_ORDER_LIMIT);
-    const orderLimit = (customLimit && customLimit > 0) ? customLimit : baseLimit;
+    const baseLimit = isNewTenant ? DEFAULT_LIVE_ORDER_LIMIT : get().currentLimit;
+    // Unlimited (null) by default unless a positive customLimit is explicitly passed
+    const orderLimit = customLimit === undefined ? baseLimit : customLimit;
 
     if (!tenant?.id) {
       set({ orders: [], isLoading: false, totalOrdersCount: 0, serverStats: null });
-      return () => {};
+      return () => { };
     }
 
-    const subKey = `${tenant.id}::${targetLocId || 'NONE'}::${orderLimit}`;
+    const subKey = `${tenant.id}::${targetLocId || 'NONE'}::${orderLimit === null ? 'ALL' : orderLimit}`;
 
-    // If already subscribed to this exact tenant + location + limit, reuse listener (stats refresh only if stale >60s)
+    // If already subscribed to this exact tenant + location + limit, reuse listener cleanly
     if (activeOrdersUnsub && currentSubscribedKey === subKey) {
       orderSubscribersCount++;
-      void get().fetchTotalOrdersCount(targetLocId, false);
+      if (orderLimit !== null) {
+        void get().fetchTotalOrdersCount(targetLocId, false);
+      }
       return () => {
         orderSubscribersCount--;
         if (orderSubscribersCount <= 0 && activeOrdersUnsub) {
@@ -257,8 +282,10 @@ export const useOrderStore = create<OrderState>((set, get) => ({
       };
     }
 
-    // Trigger server-side count & aggregates cleanly on new listener subscription
-    void get().fetchTotalOrdersCount(targetLocId, true);
+    // Only run server-side aggregates when an explicit numeric limit is active
+    if (orderLimit !== null) {
+      void get().fetchTotalOrdersCount(targetLocId, true);
+    }
 
     // Clean up previous subscription if tenant or location changed
     if (activeOrdersUnsub) {
@@ -281,7 +308,7 @@ export const useOrderStore = create<OrderState>((set, get) => ({
       const activeLocs = locations.filter(l => l.status !== 'DISABLED');
       if (activeLocs.length === 0) {
         set({ orders: [], isLoading: false });
-        return () => {};
+        return () => { };
       }
 
       const unsubs: (() => void)[] = [];
@@ -290,8 +317,7 @@ export const useOrderStore = create<OrderState>((set, get) => ({
       activeLocs.forEach(loc => {
         const queryConstraints: any[] = [orderBy('createdAt', 'desc')];
         if (orderLimit && orderLimit > 0) {
-          const branchLimit = Math.max(100, Math.floor(orderLimit / activeLocs.length));
-          queryConstraints.push(limit(branchLimit));
+          queryConstraints.push(limit(orderLimit));
         }
 
         const q = query(
@@ -316,6 +342,18 @@ export const useOrderStore = create<OrderState>((set, get) => ({
             };
             const allMerged = Object.values(branchOrdersMap).flat().sort((a: any, b: any) => getMs(b) - getMs(a));
             set({ orders: allMerged, isLoading: false });
+
+            // Safety net: if this branch hit the numeric limit and its oldest loaded doc is still from today, auto-expand so Today never truncates
+            if (orderLimit && orderLimit > 0 && locOrders.length >= orderLimit) {
+              const todayStart = new Date();
+              todayStart.setHours(0, 0, 0, 0);
+              const oldestMs = getMs(locOrders[locOrders.length - 1]);
+              if (oldestMs >= todayStart.getTime() && get().currentLimit === orderLimit) {
+                const expandedLimit = orderLimit + 150;
+                set({ currentLimit: expandedLimit });
+                get().subscribeToOrders(targetLocId, expandedLimit);
+              }
+            }
           },
           (err) => {
             console.warn(`Error fetching orders for ${loc.name}:`, err);
@@ -345,7 +383,7 @@ export const useOrderStore = create<OrderState>((set, get) => ({
     // Branch specific subscription
     if (!targetLocId) {
       set({ orders: [], isLoading: false });
-      return () => {};
+      return () => { };
     }
 
     const locObj = locations.find(l => l.id === targetLocId);
@@ -367,6 +405,19 @@ export const useOrderStore = create<OrderState>((set, get) => ({
           orders.push({ ...doc.data(), id: doc.id, locationName: locObj?.name } as any);
         });
         set({ orders, isLoading: false });
+
+        // Safety net: if today's orders fill the numeric limit, auto-expand so Today never truncates
+        if (orderLimit && orderLimit > 0 && orders.length >= orderLimit) {
+          const todayStart = new Date();
+          todayStart.setHours(0, 0, 0, 0);
+          const raw = (orders[orders.length - 1] as any)?.createdAt;
+          const oldestMs = raw?.seconds !== undefined ? raw.seconds * 1000 : (typeof raw === 'number' ? raw : (typeof raw?.toMillis === 'function' ? raw.toMillis() : (Date.parse(raw) || 0)));
+          if (oldestMs >= todayStart.getTime() && get().currentLimit === orderLimit) {
+            const expandedLimit = orderLimit + 150;
+            set({ currentLimit: expandedLimit });
+            get().subscribeToOrders(targetLocId, expandedLimit);
+          }
+        }
       },
       (error) => {
         console.warn("Error fetching branch orders:", error);

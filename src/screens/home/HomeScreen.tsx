@@ -102,18 +102,30 @@ export const HomeScreen = () => {
   const businessTitle = branding?.displayName || branding?.businessName || tenant?.businessName || 'Zentiq POS';
 
   // Fast today boundaries in ms
+  const todayDateKey = new Date().toDateString();
   const { startOfTodayMs, endOfTodayMs } = React.useMemo(() => {
     const d = new Date();
     const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     return { startOfTodayMs: start, endOfTodayMs: start + 86400000 };
-  }, []);
+  }, [todayDateKey]);
 
   const { todayOrders, todaySales } = React.useMemo(() => {
     const todayList = orders.filter(o => {
-      if (String(o.status || '').toUpperCase() === 'CANCELLED') return false;
+      const status = String(o.status || '').toUpperCase();
+      if (status === 'CANCELLED' || status === 'RUNNING' || o.billRequested === true) return false;
+      const isSettled = status === 'COMPLETED' || status === 'SETTLED' || o.paymentStatus === 'PAID';
+      if (!isSettled) return false;
       const raw: any = o.createdAt;
       if (!raw) return false;
-      const t = raw.seconds !== undefined ? raw.seconds * 1000 : (typeof raw === 'number' ? raw : (raw instanceof Date ? raw.getTime() : (Date.parse(raw) || 0)));
+      const t = typeof raw.toMillis === 'function'
+        ? raw.toMillis()
+        : (typeof raw.toDate === 'function'
+          ? raw.toDate().getTime()
+          : (raw.seconds !== undefined
+            ? raw.seconds * 1000
+            : (typeof raw === 'number'
+              ? raw
+              : (raw instanceof Date ? raw.getTime() : (Date.parse(raw) || 0)))));
       return t >= startOfTodayMs && t < endOfTodayMs;
     });
     const sales = todayList.reduce((sum, o) => sum + (Number(o.totalAmount) || 0) + (Number(o.discount) || 0), 0);

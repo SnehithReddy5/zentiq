@@ -117,14 +117,13 @@ const OrderCard = React.memo(({
     <TouchableOpacity
       activeOpacity={0.8}
       onPress={() => onPress(item)}
-      className={`p-4 rounded-3xl m-1.5 justify-between shadow-sm border ${
-        isRunning && item.billRequested
+      className={`p-4 rounded-3xl m-1.5 justify-between shadow-sm border ${isRunning && item.billRequested
           ? 'bg-amber-500/20 border-2 border-amber-400 shadow-lg shadow-amber-500/20'
           : isHighest
-          ? isDark ? 'bg-slate-900 border-2 border-emerald-500' : 'bg-emerald-50 border-2 border-emerald-500'
-          : isLowest
-          ? isDark ? 'bg-slate-900 border-2 border-rose-500' : 'bg-rose-50 border-2 border-rose-400'
-          : isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+            ? isDark ? 'bg-slate-900 border-2 border-emerald-500' : 'bg-emerald-50 border-2 border-emerald-500'
+            : isLowest
+              ? isDark ? 'bg-slate-900 border-2 border-rose-500' : 'bg-rose-50 border-2 border-rose-400'
+              : isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
         }`}
       style={{ flex: 1 / ordersGridColumns }}
     >
@@ -163,14 +162,14 @@ const OrderCard = React.memo(({
               {item.orderType === 'ONLINE_ZOMATO'
                 ? '🔴 Zomato'
                 : item.orderType === 'ONLINE_SWIGGY'
-                ? '🟠 Swiggy'
-                : item.orderType === 'COUNTER'
-                ? '⚡ Counter'
-                : item.tableNo
-                ? `Table ${item.tableNo}`
-                : item.orderType === 'PICKUP'
-                ? 'Pick Up'
-                : 'Takeaway'}
+                  ? '🟠 Swiggy'
+                  : item.orderType === 'COUNTER'
+                    ? '⚡ Counter'
+                    : item.tableNo
+                      ? `Table ${item.tableNo}`
+                      : item.orderType === 'PICKUP'
+                        ? 'Pick Up'
+                        : 'Takeaway'}
             </Text>
             {item.aggregatorOrderId && (
               <View className="bg-amber-500/20 px-2 py-0.5 rounded border border-amber-500/30">
@@ -273,409 +272,411 @@ const OrdersSummaryDashboard = React.memo(({
   isDark,
   onOpenItemFrequencyModal
 }: OrdersSummaryDashboardProps) => {
-            const activeRevenue = timeScope === 'TODAY' ? stats.todayRevenue : stats.totalRevenue;
-            const activeDiscount = timeScope === 'TODAY' ? (stats.todayDiscount || 0) : (stats.totalDiscount || 0);
-            const activeNetRevenue = Math.max(0, activeRevenue - activeDiscount);
-            const activeCount = timeScope === 'TODAY' ? stats.todayOrdersCount : stats.totalOrdersCount;
-            const activeDineIn = timeScope === 'TODAY' ? stats.todayDineInCount : stats.dineInCount;
-            const activePickup = timeScope === 'TODAY' ? stats.todayPickupCount : stats.pickupCount;
-            const activeTakeaway = timeScope === 'TODAY' ? stats.todayTakeawayCount : stats.takeawayCount;
-            const activeCounter = timeScope === 'TODAY' ? (stats.todayCounterCount || 0) : (stats.counterCount || 0);
-            const activeOnline = timeScope === 'TODAY' ? (stats.todayOnlineCount || 0) : (stats.onlineCount || 0);
-            const activeAvg = timeScope === 'TODAY' ? stats.todayAvgOrder : stats.averageOrderValue;
-            const activePayments = timeScope === 'TODAY' ? stats.paymentsToday : stats.paymentsAll;
-            const activeItems = timeScope === 'TODAY' ? stats.itemFrequencyToday : stats.itemFrequencyAll;
+  const activeRevenue = timeScope === 'TODAY' ? stats.todayRevenue : stats.totalRevenue;
+  const activeDiscount = timeScope === 'TODAY' ? (stats.todayDiscount || 0) : (stats.totalDiscount || 0);
+  const activeNetRevenue = Math.max(0, activeRevenue - activeDiscount);
+  const activeCount = timeScope === 'TODAY' ? stats.todayOrdersCount : stats.totalOrdersCount;
+  const activeDineIn = timeScope === 'TODAY' ? stats.todayDineInCount : stats.dineInCount;
+  const activePickup = timeScope === 'TODAY' ? stats.todayPickupCount : stats.pickupCount;
+  const activeTakeaway = timeScope === 'TODAY' ? stats.todayTakeawayCount : stats.takeawayCount;
+  const activeCounter = timeScope === 'TODAY' ? (stats.todayCounterCount || 0) : (stats.counterCount || 0);
+  const activeOnline = timeScope === 'TODAY' ? (stats.todayOnlineCount || 0) : (stats.onlineCount || 0);
+  const activeAvg = timeScope === 'TODAY' ? stats.todayAvgOrder : stats.averageOrderValue;
+  const activeCancelled = timeScope === 'TODAY' ? (stats.todayCancelledCount || 0) : (stats.cancelledCount || 0);
+  const activePayments = timeScope === 'TODAY' ? stats.paymentsToday : stats.paymentsAll;
+  const activeItems = timeScope === 'TODAY' ? stats.itemFrequencyToday : stats.itemFrequencyAll;
 
-            const formatBreakdownLong = () => {
-              const parts: string[] = [];
-              if (activeDineIn > 0) parts.push(`${activeDineIn} Dine`);
-              if (activeCounter > 0) parts.push(`${activeCounter} Quick`);
-              if (activePickup > 0) parts.push(`${activePickup} Pick`);
-              if (activeTakeaway > 0) parts.push(`${activeTakeaway} Take`);
-              if (activeOnline > 0) parts.push(`${activeOnline} Online`);
-              return parts.length > 0 ? `(${parts.join(' · ')})` : '';
-            };
+  const formatBreakdownLong = () => {
+    const parts: string[] = [];
+    if (activeDineIn > 0) parts.push(`${activeDineIn} Dine`);
+    if (activeCounter > 0) parts.push(`${activeCounter} Quick`);
+    if (activePickup > 0) parts.push(`${activePickup} Pick`);
+    if (activeTakeaway > 0) parts.push(`${activeTakeaway} Take`);
+    if (activeOnline > 0) parts.push(`${activeOnline} Online`);
+    return parts.length > 0 ? `(${parts.join(' · ')})` : '';
+  };
 
-            const formatBreakdownShort = () => {
-              const parts: string[] = [];
-              if (activeDineIn > 0) parts.push(`${activeDineIn}D`);
-              if (activeCounter > 0) parts.push(`${activeCounter}C`);
-              if (activePickup > 0) parts.push(`${activePickup}P`);
-              if (activeTakeaway > 0) parts.push(`${activeTakeaway}T`);
-              if (activeOnline > 0) parts.push(`${activeOnline}O`);
-              return parts.length > 0 ? `(${parts.join(' · ')})` : '';
-            };
+  const formatBreakdownShort = () => {
+    const parts: string[] = [];
+    if (activeDineIn > 0) parts.push(`${activeDineIn}D`);
+    if (activeCounter > 0) parts.push(`${activeCounter}C`);
+    if (activePickup > 0) parts.push(`${activePickup}P`);
+    if (activeTakeaway > 0) parts.push(`${activeTakeaway}T`);
+    if (activeOnline > 0) parts.push(`${activeOnline}O`);
+    return parts.length > 0 ? `(${parts.join(' · ')})` : '';
+  };
 
-            return (
-              <View className="mb-3">
-                {/* Comprehensive Order Summary Dashboard */}
-                <View className={`border rounded-3xl p-3.5 sm:p-4 mb-2.5 ${isDark ? 'bg-slate-900 border-slate-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  {/* Collapsed View (Ultra-Compact on Mobile) */}
-                  {!isSummaryExpanded ? (
-                    <View className="flex-row items-center justify-between py-0.5">
-                      <View className="flex-row items-center flex-1 mr-2 flex-wrap gap-x-2 gap-y-1">
-                        <View className={`flex-row items-center px-2.5 py-1 rounded-xl border ${isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-                          <View className={`w-2 h-2 rounded-full mr-1.5 ${timeScope === 'TODAY' ? 'bg-emerald-500' : 'bg-indigo-500'}`} />
-                          <Text className={`text-xs font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                            {timeScope === 'TODAY' ? "Today's Revenue" : "All-Time Revenue"}: ₹{activeRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                          </Text>
-                          <Text className={`text-[11px] ml-1.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                            ({activeCount} orders)
-                          </Text>
-                        </View>
+  return (
+    <View className="mb-3">
+      {/* Comprehensive Order Summary Dashboard */}
+      <View className={`border rounded-3xl p-3.5 sm:p-4 mb-2.5 ${isDark ? 'bg-slate-900 border-slate-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+        {/* Collapsed View (Ultra-Compact on Mobile) */}
+        {!isSummaryExpanded ? (
+          <View className="flex-row items-center justify-between py-0.5">
+            <View className="flex-row items-center flex-1 mr-2 flex-wrap gap-x-2 gap-y-1">
+              <View className={`flex-row items-center px-2.5 py-1 rounded-xl border ${isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                <View className={`w-2 h-2 rounded-full mr-1.5 ${timeScope === 'TODAY' ? 'bg-emerald-500' : 'bg-indigo-500'}`} />
+                <Text className={`text-xs font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                  {timeScope === 'TODAY' ? "Today's Revenue" : "All-Time Revenue"}: ₹{activeRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                </Text>
+                <Text className={`text-[11px] ml-1.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  ({activeCount} orders{activeCancelled > 0 ? `, ${activeCancelled} cancelled` : ''})
+                </Text>
+              </View>
+            </View>
+
+            <TouchableOpacity
+              onPress={() => setIsSummaryExpanded(true)}
+              className={`flex-row items-center px-3 py-1.5 rounded-xl shrink-0 ${isDark ? 'bg-slate-800 active:bg-slate-700' : 'bg-slate-100 active:bg-slate-200'}`}
+            >
+              <ChevronDown size={13} color={isDark ? '#94A3B8' : '#475569'} />
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View>
+            {/* Expanded Header: Live Scope, Revenue & Collapse (Single Master Scope Controlled Above) */}
+            <View className={`flex-row items-center justify-between pb-3 border-b ${isDark ? 'border-slate-800/80' : 'border-slate-200'}`}>
+              <View className="flex-1 mr-2">
+                <View className="flex-row items-center mb-0.5">
+                  <View className={`w-2 h-2 rounded-full mr-1.5 ${timeScope === 'TODAY' ? 'bg-emerald-500 animate-pulse' : 'bg-indigo-500'}`} />
+                  <Text className={`text-[10px] font-black uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    {timeScope === 'TODAY' ? "Today's Orders Summary" : "All-Time Orders Summary"}
+                  </Text>
+                </View>
+                <Text className="text-2xl font-black text-emerald-500" numberOfLines={1}>
+                  ₹{activeRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </Text>
+                <Text className={`text-[10px] mt-0.5 font-medium ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  {activeCount} orders <Text className={isDark ? 'text-slate-500' : 'text-slate-400'}>{formatBreakdownLong()}</Text>
+                  {activeCancelled > 0 ? ` • ${activeCancelled} cancelled excluded` : ''}
+                  {activeDiscount > 0 ? ` • Net: ₹${activeNetRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })} (Disc: ₹${activeDiscount.toLocaleString('en-IN', { maximumFractionDigits: 0 })})` : ''}
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                onPress={() => setIsSummaryExpanded(false)}
+                className={`p-2 rounded-xl shrink-0 ${isDark ? 'bg-slate-800 active:bg-slate-700' : 'bg-slate-100 active:bg-slate-200'}`}
+                accessibilityLabel="Collapse Summary"
+              >
+                <ChevronUp size={16} color={isDark ? '#94A3B8' : '#475569'} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Sub-Tabs: Overview, Payment Ways, Item Frequency (Scrollable for compact mobile) */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: 'row', gap: 6, paddingTop: 10, paddingBottom: 4 }}>
+              <TouchableOpacity
+                onPress={() => setSummaryTab('OVERVIEW')}
+                className={`px-3 py-1.5 rounded-xl border flex-row items-center ${summaryTab === 'OVERVIEW' ? (isDark ? 'bg-indigo-600/30 border-indigo-500' : 'bg-indigo-50 border-indigo-400') : (isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200')
+                  }`}
+              >
+                <Text className={`text-xs font-bold ${summaryTab === 'OVERVIEW' ? (isDark ? 'text-indigo-300' : 'text-indigo-700') : (isDark ? 'text-slate-400' : 'text-slate-600')}`}>
+                  📊 Overview
+                </Text>
+              </TouchableOpacity>
+
+              {isPaymentsEnabled && (
+                <TouchableOpacity
+                  onPress={() => setSummaryTab('PAYMENTS')}
+                  className={`px-3 py-1.5 rounded-xl border flex-row items-center ${summaryTab === 'PAYMENTS' ? (isDark ? 'bg-purple-600/30 border-purple-500' : 'bg-purple-50 border-purple-400') : (isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200')
+                    }`}
+                >
+                  <Text className={`text-xs font-bold ${summaryTab === 'PAYMENTS' ? (isDark ? 'text-purple-300' : 'text-purple-700') : (isDark ? 'text-slate-400' : 'text-slate-600')}`}>
+                    💳 Payment Ways
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              <TouchableOpacity
+                onPress={() => setSummaryTab('ITEMS')}
+                className={`px-3 py-1.5 rounded-xl border flex-row items-center ${summaryTab === 'ITEMS' ? (isDark ? 'bg-emerald-600/30 border-emerald-500' : 'bg-emerald-50 border-emerald-400') : (isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200')
+                  }`}
+              >
+                <Text className={`text-xs font-bold ${summaryTab === 'ITEMS' ? (isDark ? 'text-emerald-300' : 'text-emerald-700') : (isDark ? 'text-slate-400' : 'text-slate-600')}`}>
+                  🍲 Item Frequency ({activeItems.length})
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
+
+            {/* Tab 1: OVERVIEW METRIC TILES */}
+            {summaryTab === 'OVERVIEW' && (
+              <View className="flex-row flex-wrap gap-2 pt-2.5">
+                <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-slate-950/80 border-slate-800/80' : 'bg-slate-50 border-slate-200'}`}>
+                  <View className="flex-row items-center justify-between">
+                    <Text className={`text-[10px] font-bold uppercase ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {timeScope === 'TODAY' ? "Today's Orders" : "Total Orders"}
+                    </Text>
+                    {timeScope === 'TODAY' ? <Clock size={13} color="#10B981" /> : <Receipt size={13} color="#6366F1" />}
+                  </View>
+                  <Text className={`${timeScope === 'TODAY' ? 'text-emerald-500' : (isDark ? 'text-white' : 'text-slate-900')} font-black text-base mt-1`} numberOfLines={1}>
+                    {activeCount} <Text className={`text-xs font-normal ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{formatBreakdownShort()}</Text>
+                  </Text>
+                  <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    ₹{activeRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })} {timeScope === 'TODAY' ? 'today' : 'all-time'}
+                  </Text>
+                </View>
+
+                <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-slate-950/80 border-slate-800/80' : 'bg-slate-50 border-slate-200'}`}>
+                  <View className="flex-row items-center justify-between">
+                    <Text className={`text-[10px] font-bold uppercase ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {timeScope === 'TODAY' ? "Today's Revenue" : "Total Revenue"}
+                    </Text>
+                    <TrendingUp size={13} color="#10B981" />
+                  </View>
+                  <Text className={`font-black text-base mt-1 ${isDark ? 'text-white' : 'text-slate-900'}`} numberOfLines={1}>
+                    ₹{activeRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  </Text>
+                  <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Gross (incl. discounts) • Net ₹{activeNetRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  </Text>
+                </View>
+
+                <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-purple-950/25 border-purple-500/30' : 'bg-purple-50 border-purple-200'}`}>
+                  <View className="flex-row items-center justify-between">
+                    <Text className={`text-[10px] font-bold uppercase ${isDark ? 'text-purple-300' : 'text-purple-700'}`}>
+                      Overall Discount
+                    </Text>
+                    <Tag size={13} color="#A855F7" />
+                  </View>
+                  <Text className="text-purple-500 font-black text-base mt-1" numberOfLines={1}>
+                    ₹{activeDiscount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  </Text>
+                  <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    {timeScope === 'TODAY' ? "Discounts given today" : "Total discounts given"}
+                  </Text>
+                </View>
+
+                <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-slate-950/80 border-slate-800/80' : 'bg-slate-50 border-slate-200'}`}>
+                  <View className="flex-row items-center justify-between">
+                    <Text className={`text-[10px] font-bold uppercase ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Avg Ticket</Text>
+                    <Utensils size={13} color="#A855F7" />
+                  </View>
+                  <Text className="text-purple-500 font-black text-base mt-1" numberOfLines={1}>
+                    ₹{activeAvg.toFixed(0)}
+                  </Text>
+                  <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    {timeScope === 'TODAY' ? "Today's avg bill" : "Historical avg"}
+                  </Text>
+                </View>
+
+                <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-emerald-950/30 border-emerald-500/40' : 'bg-emerald-50 border-emerald-300'}`}>
+                  <View className="flex-row items-center justify-between">
+                    <Text className="text-emerald-500 text-[10px] font-black uppercase tracking-wide">
+                      {timeScope === 'TODAY' ? "Today's Peak (🟢)" : "All-Time Peak (🟢)"}
+                    </Text>
+                    <TrendingUp size={13} color="#10B981" />
+                  </View>
+                  <View className="flex-row items-baseline gap-1 mt-1">
+                    <Text className={`font-black text-base ${isDark ? 'text-emerald-300' : 'text-emerald-700'}`} numberOfLines={1}>
+                      ₹{(timeScope === 'TODAY' ? stats.todayHighestAmount : stats.highestOrderAmount).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    </Text>
+                    {((timeScope === 'TODAY' ? stats.todayHighestKOT : stats.highestOrderKOT) !== 'None') && (
+                      <Text className="text-emerald-500 text-[10px] font-bold" numberOfLines={1}>
+                        {timeScope === 'TODAY' ? stats.todayHighestKOT : stats.highestOrderKOT}
+                      </Text>
+                    )}
+                  </View>
+                  <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                    Min: ₹{(timeScope === 'TODAY' ? stats.todayLowestAmount : stats.lowestOrderAmount).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  </Text>
+                </View>
+              </View>
+            )}
+
+            {/* Tab 2: PAYMENT WAYS BREAKDOWN */}
+            {summaryTab === 'PAYMENTS' && isPaymentsEnabled && (
+              <View className="pt-2">
+                {activePayments.totalCollected > 0 && (
+                  <View className={`h-1.5 rounded-full flex-row overflow-hidden mb-2.5 ${isDark ? 'bg-slate-950' : 'bg-slate-200'}`}>
+                    {activePayments.cash.percent > 0 && (
+                      <View style={{ width: `${activePayments.cash.percent}%` }} className="bg-emerald-500 h-full" />
+                    )}
+                    {activePayments.upi.percent > 0 && (
+                      <View style={{ width: `${activePayments.upi.percent}%` }} className="bg-purple-500 h-full" />
+                    )}
+                    {activePayments.card.percent > 0 && (
+                      <View style={{ width: `${activePayments.card.percent}%` }} className="bg-sky-500 h-full" />
+                    )}
+                    {activePayments.other.percent > 0 && (
+                      <View style={{ width: `${activePayments.other.percent}%` }} className="bg-amber-500 h-full" />
+                    )}
+                  </View>
+                )}
+
+                <View className="flex-row flex-wrap gap-2">
+                  <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-emerald-950/25 border-emerald-500/30' : 'bg-emerald-50 border-emerald-200'}`}>
+                    <View className="flex-row items-center justify-between">
+                      <View className="flex-row items-center">
+                        <Banknote size={14} color="#10B981" />
+                        <Text className="text-emerald-500 text-[11px] font-black uppercase ml-1.5">Cash</Text>
                       </View>
-
-                      <TouchableOpacity
-                        onPress={() => setIsSummaryExpanded(true)}
-                        className={`flex-row items-center px-3 py-1.5 rounded-xl shrink-0 ${isDark ? 'bg-slate-800 active:bg-slate-700' : 'bg-slate-100 active:bg-slate-200'}`}
-                      >
-                        <ChevronDown size={13} color={isDark ? '#94A3B8' : '#475569'} />
-                      </TouchableOpacity>
+                      <Text className="text-emerald-500 font-bold text-[10px]">
+                        {activePayments.cash.percent.toFixed(0)}%
+                      </Text>
                     </View>
-                  ) : (
-                    <View>
-                      {/* Expanded Header: Live Scope, Revenue & Collapse (Single Master Scope Controlled Above) */}
-                      <View className={`flex-row items-center justify-between pb-3 border-b ${isDark ? 'border-slate-800/80' : 'border-slate-200'}`}>
-                        <View className="flex-1 mr-2">
-                          <View className="flex-row items-center mb-0.5">
-                            <View className={`w-2 h-2 rounded-full mr-1.5 ${timeScope === 'TODAY' ? 'bg-emerald-500 animate-pulse' : 'bg-indigo-500'}`} />
-                            <Text className={`text-[10px] font-black uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                              {timeScope === 'TODAY' ? "Today's Orders Summary" : "All-Time Orders Summary"}
-                            </Text>
-                          </View>
-                          <Text className="text-2xl font-black text-emerald-500" numberOfLines={1}>
-                            ₹{activeRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </Text>
-                          <Text className={`text-[10px] mt-0.5 font-medium ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                            {activeCount} orders <Text className={isDark ? 'text-slate-500' : 'text-slate-400'}>{formatBreakdownLong()}</Text>
-                            {activeDiscount > 0 ? ` • Net: ₹${activeNetRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })} (Disc: ₹${activeDiscount.toLocaleString('en-IN', { maximumFractionDigits: 0 })})` : ''}
-                          </Text>
-                        </View>
+                    <Text className={`font-black text-base mt-1 ${isDark ? 'text-white' : 'text-slate-900'}`} numberOfLines={1}>
+                      ₹{activePayments.cash.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    </Text>
+                    <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                      {activePayments.cash.count} orders settled
+                    </Text>
+                  </View>
 
-                        <TouchableOpacity
-                          onPress={() => setIsSummaryExpanded(false)}
-                          className={`p-2 rounded-xl shrink-0 ${isDark ? 'bg-slate-800 active:bg-slate-700' : 'bg-slate-100 active:bg-slate-200'}`}
-                          accessibilityLabel="Collapse Summary"
-                        >
-                          <ChevronUp size={16} color={isDark ? '#94A3B8' : '#475569'} />
-                        </TouchableOpacity>
+                  <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-purple-950/25 border-purple-500/30' : 'bg-purple-50 border-purple-200'}`}>
+                    <View className="flex-row items-center justify-between">
+                      <View className="flex-row items-center">
+                        <Smartphone size={14} color="#8B5CF6" />
+                        <Text className="text-purple-500 text-[11px] font-black uppercase ml-1.5">UPI / QR</Text>
                       </View>
+                      <Text className="text-purple-500 font-bold text-[10px]">
+                        {activePayments.upi.percent.toFixed(0)}%
+                      </Text>
+                    </View>
+                    <Text className={`font-black text-base mt-1 ${isDark ? 'text-white' : 'text-slate-900'}`} numberOfLines={1}>
+                      ₹{activePayments.upi.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    </Text>
+                    <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                      {activePayments.upi.count} orders settled
+                    </Text>
+                  </View>
 
-                      {/* Sub-Tabs: Overview, Payment Ways, Item Frequency (Scrollable for compact mobile) */}
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: 'row', gap: 6, paddingTop: 10, paddingBottom: 4 }}>
-                        <TouchableOpacity
-                          onPress={() => setSummaryTab('OVERVIEW')}
-                          className={`px-3 py-1.5 rounded-xl border flex-row items-center ${summaryTab === 'OVERVIEW' ? (isDark ? 'bg-indigo-600/30 border-indigo-500' : 'bg-indigo-50 border-indigo-400') : (isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200')
-                            }`}
-                        >
-                          <Text className={`text-xs font-bold ${summaryTab === 'OVERVIEW' ? (isDark ? 'text-indigo-300' : 'text-indigo-700') : (isDark ? 'text-slate-400' : 'text-slate-600')}`}>
-                            📊 Overview
-                          </Text>
-                        </TouchableOpacity>
-
-                        {isPaymentsEnabled && (
-                          <TouchableOpacity
-                            onPress={() => setSummaryTab('PAYMENTS')}
-                            className={`px-3 py-1.5 rounded-xl border flex-row items-center ${summaryTab === 'PAYMENTS' ? (isDark ? 'bg-purple-600/30 border-purple-500' : 'bg-purple-50 border-purple-400') : (isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200')
-                              }`}
-                          >
-                            <Text className={`text-xs font-bold ${summaryTab === 'PAYMENTS' ? (isDark ? 'text-purple-300' : 'text-purple-700') : (isDark ? 'text-slate-400' : 'text-slate-600')}`}>
-                              💳 Payment Ways
-                            </Text>
-                          </TouchableOpacity>
-                        )}
-
-                        <TouchableOpacity
-                          onPress={() => setSummaryTab('ITEMS')}
-                          className={`px-3 py-1.5 rounded-xl border flex-row items-center ${summaryTab === 'ITEMS' ? (isDark ? 'bg-emerald-600/30 border-emerald-500' : 'bg-emerald-50 border-emerald-400') : (isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200')
-                            }`}
-                        >
-                          <Text className={`text-xs font-bold ${summaryTab === 'ITEMS' ? (isDark ? 'text-emerald-300' : 'text-emerald-700') : (isDark ? 'text-slate-400' : 'text-slate-600')}`}>
-                            🍲 Item Frequency ({activeItems.length})
-                          </Text>
-                        </TouchableOpacity>
-                      </ScrollView>
-
-                      {/* Tab 1: OVERVIEW METRIC TILES */}
-                      {summaryTab === 'OVERVIEW' && (
-                        <View className="flex-row flex-wrap gap-2 pt-2.5">
-                          <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-slate-950/80 border-slate-800/80' : 'bg-slate-50 border-slate-200'}`}>
-                            <View className="flex-row items-center justify-between">
-                              <Text className={`text-[10px] font-bold uppercase ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                                {timeScope === 'TODAY' ? "Today's Orders" : "Total Orders"}
-                              </Text>
-                              {timeScope === 'TODAY' ? <Clock size={13} color="#10B981" /> : <Receipt size={13} color="#6366F1" />}
-                            </View>
-                            <Text className={`${timeScope === 'TODAY' ? 'text-emerald-500' : (isDark ? 'text-white' : 'text-slate-900')} font-black text-base mt-1`} numberOfLines={1}>
-                              {activeCount} <Text className={`text-xs font-normal ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{formatBreakdownShort()}</Text>
-                            </Text>
-                            <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                              ₹{activeRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })} {timeScope === 'TODAY' ? 'today' : 'all-time'}
-                            </Text>
-                          </View>
-
-                          <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-slate-950/80 border-slate-800/80' : 'bg-slate-50 border-slate-200'}`}>
-                            <View className="flex-row items-center justify-between">
-                              <Text className={`text-[10px] font-bold uppercase ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                                {timeScope === 'TODAY' ? "Today's Revenue" : "Total Revenue"}
-                              </Text>
-                              <TrendingUp size={13} color="#10B981" />
-                            </View>
-                            <Text className={`font-black text-base mt-1 ${isDark ? 'text-white' : 'text-slate-900'}`} numberOfLines={1}>
-                              ₹{activeRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                            </Text>
-                            <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                              Gross (incl. discounts) • Net ₹{activeNetRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                            </Text>
-                          </View>
-
-                          <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-purple-950/25 border-purple-500/30' : 'bg-purple-50 border-purple-200'}`}>
-                            <View className="flex-row items-center justify-between">
-                              <Text className={`text-[10px] font-bold uppercase ${isDark ? 'text-purple-300' : 'text-purple-700'}`}>
-                                Overall Discount
-                              </Text>
-                              <Tag size={13} color="#A855F7" />
-                            </View>
-                            <Text className="text-purple-500 font-black text-base mt-1" numberOfLines={1}>
-                              ₹{activeDiscount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                            </Text>
-                            <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                              {timeScope === 'TODAY' ? "Discounts given today" : "Total discounts given"}
-                            </Text>
-                          </View>
-
-                          <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-slate-950/80 border-slate-800/80' : 'bg-slate-50 border-slate-200'}`}>
-                            <View className="flex-row items-center justify-between">
-                              <Text className={`text-[10px] font-bold uppercase ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Avg Ticket</Text>
-                              <Utensils size={13} color="#A855F7" />
-                            </View>
-                            <Text className="text-purple-500 font-black text-base mt-1" numberOfLines={1}>
-                              ₹{activeAvg.toFixed(0)}
-                            </Text>
-                            <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                              {timeScope === 'TODAY' ? "Today's avg bill" : "Historical avg"}
-                            </Text>
-                          </View>
-
-                          <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-emerald-950/30 border-emerald-500/40' : 'bg-emerald-50 border-emerald-300'}`}>
-                            <View className="flex-row items-center justify-between">
-                              <Text className="text-emerald-500 text-[10px] font-black uppercase tracking-wide">
-                                {timeScope === 'TODAY' ? "Today's Peak (🟢)" : "All-Time Peak (🟢)"}
-                              </Text>
-                              <TrendingUp size={13} color="#10B981" />
-                            </View>
-                            <View className="flex-row items-baseline gap-1 mt-1">
-                              <Text className={`font-black text-base ${isDark ? 'text-emerald-300' : 'text-emerald-700'}`} numberOfLines={1}>
-                                ₹{(timeScope === 'TODAY' ? stats.todayHighestAmount : stats.highestOrderAmount).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                              </Text>
-                              {((timeScope === 'TODAY' ? stats.todayHighestKOT : stats.highestOrderKOT) !== 'None') && (
-                                <Text className="text-emerald-500 text-[10px] font-bold" numberOfLines={1}>
-                                  {timeScope === 'TODAY' ? stats.todayHighestKOT : stats.highestOrderKOT}
-                                </Text>
-                              )}
-                            </View>
-                            <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                              Min: ₹{(timeScope === 'TODAY' ? stats.todayLowestAmount : stats.lowestOrderAmount).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                            </Text>
-                          </View>
+                  {(isPaymentsEnabled || activePayments.card.amount > 0) && (
+                    <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-sky-950/25 border-sky-500/30' : 'bg-sky-50 border-sky-200'}`}>
+                      <View className="flex-row items-center justify-between">
+                        <View className="flex-row items-center">
+                          <CreditCard size={14} color="#0EA5E9" />
+                          <Text className="text-sky-500 text-[11px] font-black uppercase ml-1.5">Card</Text>
                         </View>
-                      )}
+                        <Text className="text-sky-500 font-bold text-[10px]">
+                          {activePayments.card.percent.toFixed(0)}%
+                        </Text>
+                      </View>
+                      <Text className={`font-black text-base mt-1 ${isDark ? 'text-white' : 'text-slate-900'}`} numberOfLines={1}>
+                        ₹{activePayments.card.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                      </Text>
+                      <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                        {activePayments.card.count} orders settled
+                      </Text>
+                    </View>
+                  )}
 
-                      {/* Tab 2: PAYMENT WAYS BREAKDOWN */}
-                      {summaryTab === 'PAYMENTS' && isPaymentsEnabled && (
-                        <View className="pt-2">
-                          {activePayments.totalCollected > 0 && (
-                            <View className={`h-1.5 rounded-full flex-row overflow-hidden mb-2.5 ${isDark ? 'bg-slate-950' : 'bg-slate-200'}`}>
-                              {activePayments.cash.percent > 0 && (
-                                <View style={{ width: `${activePayments.cash.percent}%` }} className="bg-emerald-500 h-full" />
-                              )}
-                              {activePayments.upi.percent > 0 && (
-                                <View style={{ width: `${activePayments.upi.percent}%` }} className="bg-purple-500 h-full" />
-                              )}
-                              {activePayments.card.percent > 0 && (
-                                <View style={{ width: `${activePayments.card.percent}%` }} className="bg-sky-500 h-full" />
-                              )}
-                              {activePayments.other.percent > 0 && (
-                                <View style={{ width: `${activePayments.other.percent}%` }} className="bg-amber-500 h-full" />
-                              )}
-                            </View>
-                          )}
-
-                          <View className="flex-row flex-wrap gap-2">
-                            <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-emerald-950/25 border-emerald-500/30' : 'bg-emerald-50 border-emerald-200'}`}>
-                              <View className="flex-row items-center justify-between">
-                                <View className="flex-row items-center">
-                                  <Banknote size={14} color="#10B981" />
-                                  <Text className="text-emerald-500 text-[11px] font-black uppercase ml-1.5">Cash</Text>
-                                </View>
-                                <Text className="text-emerald-500 font-bold text-[10px]">
-                                  {activePayments.cash.percent.toFixed(0)}%
-                                </Text>
-                              </View>
-                              <Text className={`font-black text-base mt-1 ${isDark ? 'text-white' : 'text-slate-900'}`} numberOfLines={1}>
-                                ₹{activePayments.cash.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                              </Text>
-                              <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                                {activePayments.cash.count} orders settled
-                              </Text>
-                            </View>
-
-                            <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-purple-950/25 border-purple-500/30' : 'bg-purple-50 border-purple-200'}`}>
-                              <View className="flex-row items-center justify-between">
-                                <View className="flex-row items-center">
-                                  <Smartphone size={14} color="#8B5CF6" />
-                                  <Text className="text-purple-500 text-[11px] font-black uppercase ml-1.5">UPI / QR</Text>
-                                </View>
-                                <Text className="text-purple-500 font-bold text-[10px]">
-                                  {activePayments.upi.percent.toFixed(0)}%
-                                </Text>
-                              </View>
-                              <Text className={`font-black text-base mt-1 ${isDark ? 'text-white' : 'text-slate-900'}`} numberOfLines={1}>
-                                ₹{activePayments.upi.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                              </Text>
-                              <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                                {activePayments.upi.count} orders settled
-                              </Text>
-                            </View>
-
-                            {(isPaymentsEnabled || activePayments.card.amount > 0) && (
-                              <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-sky-950/25 border-sky-500/30' : 'bg-sky-50 border-sky-200'}`}>
-                                <View className="flex-row items-center justify-between">
-                                  <View className="flex-row items-center">
-                                    <CreditCard size={14} color="#0EA5E9" />
-                                    <Text className="text-sky-500 text-[11px] font-black uppercase ml-1.5">Card</Text>
-                                  </View>
-                                  <Text className="text-sky-500 font-bold text-[10px]">
-                                    {activePayments.card.percent.toFixed(0)}%
-                                  </Text>
-                                </View>
-                                <Text className={`font-black text-base mt-1 ${isDark ? 'text-white' : 'text-slate-900'}`} numberOfLines={1}>
-                                  ₹{activePayments.card.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                </Text>
-                                <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                                  {activePayments.card.count} orders settled
-                                </Text>
-                              </View>
-                            )}
-
-                            {activePayments.other.amount > 0 && (
-                              <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-amber-950/25 border-amber-500/30' : 'bg-amber-50 border-amber-200'}`}>
-                                <View className="flex-row items-center justify-between">
-                                  <View className="flex-row items-center">
-                                    <Receipt size={14} color="#F59E0B" />
-                                    <Text className="text-amber-500 text-[11px] font-black uppercase ml-1.5">Other</Text>
-                                  </View>
-                                  <Text className="text-amber-500 font-bold text-[10px]">
-                                    {activePayments.other.percent.toFixed(0)}%
-                                  </Text>
-                                </View>
-                                <Text className={`font-black text-base mt-1 ${isDark ? 'text-white' : 'text-slate-900'}`} numberOfLines={1}>
-                                  ₹{activePayments.other.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                </Text>
-                                <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                                  {activePayments.other.count} orders
-                                </Text>
-                              </View>
-                            )}
-
-                            {activePayments.unpaid.amount > 0 && (
-                              <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-rose-950/20 border-rose-500/30' : 'bg-rose-50 border-rose-200'}`}>
-                                <Text className="text-rose-500 text-[10px] font-bold uppercase">Unpaid / Running</Text>
-                                <Text className="text-rose-500 font-black text-base mt-1" numberOfLines={1}>
-                                  ₹{activePayments.unpaid.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                </Text>
-                                <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                                  {activePayments.unpaid.count} running tables
-                                </Text>
-                              </View>
-                            )}
-                          </View>
+                  {activePayments.other.amount > 0 && (
+                    <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-amber-950/25 border-amber-500/30' : 'bg-amber-50 border-amber-200'}`}>
+                      <View className="flex-row items-center justify-between">
+                        <View className="flex-row items-center">
+                          <Receipt size={14} color="#F59E0B" />
+                          <Text className="text-amber-500 text-[11px] font-black uppercase ml-1.5">Other</Text>
                         </View>
-                      )}
+                        <Text className="text-amber-500 font-bold text-[10px]">
+                          {activePayments.other.percent.toFixed(0)}%
+                        </Text>
+                      </View>
+                      <Text className={`font-black text-base mt-1 ${isDark ? 'text-white' : 'text-slate-900'}`} numberOfLines={1}>
+                        ₹{activePayments.other.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                      </Text>
+                      <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                        {activePayments.other.count} orders
+                      </Text>
+                    </View>
+                  )}
 
-                      {/* Tab 3: ITEM FREQUENCY */}
-                      {summaryTab === 'ITEMS' && (
-                        <View className="pt-2 gap-1.5">
-                          {activeItems.length === 0 ? (
-                            <View className="py-4 items-center">
-                              <Text className="text-slate-500 text-xs">No items sold recorded for this period</Text>
-                            </View>
-                          ) : (
-                            <View className="gap-1.5">
-                              {activeItems.slice(0, 4).map((it: any, idx: number) => {
-                                const maxQty = activeItems[0]?.qty || 1;
-                                const widthPct = Math.max(8, Math.min(100, (it.qty / maxQty) * 100));
-                                return (
-                                  <View key={`${it.itemName}-${it.variantName || ''}-${idx}`} className={`border p-2.5 rounded-2xl relative overflow-hidden ${isDark ? 'bg-slate-950/70 border-slate-800/80' : 'bg-slate-50 border-slate-200'}`}>
-                                    <View
-                                      style={{ width: `${widthPct}%` }}
-                                      className="absolute left-0 top-0 bottom-0 bg-indigo-500/10 rounded-2xl"
-                                    />
-                                    <View className="flex-row items-center justify-between relative z-10">
-                                      <View className="flex-row items-center flex-1 mr-2">
-                                        <View className={`w-5 h-5 rounded-full items-center justify-center mr-2 shrink-0 ${idx === 0 ? 'bg-amber-500/20 border border-amber-500/40' :
-                                          idx === 1 ? 'bg-slate-400/20 border border-slate-400/40' :
-                                            idx === 2 ? 'bg-amber-700/20 border border-amber-700/40' :
-                                              (isDark ? 'bg-slate-800' : 'bg-slate-200')
-                                          }`}>
-                                          <Text className={`text-[10px] font-black ${idx === 0 ? 'text-amber-500' :
-                                            idx === 1 ? (isDark ? 'text-slate-300' : 'text-slate-700') :
-                                              idx === 2 ? 'text-amber-600' :
-                                                (isDark ? 'text-slate-400' : 'text-slate-600')
-                                            }`}>
-                                            #{idx + 1}
-                                          </Text>
-                                        </View>
-                                        <View className="flex-1">
-                                          <Text className={`text-xs font-bold ${isDark ? 'text-white' : 'text-slate-900'}`} numberOfLines={1}>
-                                            {it.itemName}
-                                          </Text>
-                                          {it.variantName ? (
-                                            <Text className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`} numberOfLines={1}>{it.variantName}</Text>
-                                          ) : null}
-                                        </View>
-                                      </View>
-
-                                      <View className="items-end shrink-0">
-                                        <View className="bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded-lg">
-                                          <Text className="text-emerald-500 font-black text-xs">x{it.qty} sold</Text>
-                                        </View>
-                                        <Text className={`text-[10px] font-bold mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                                          ₹{it.revenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                        </Text>
-                                      </View>
-                                    </View>
-                                  </View>
-                                );
-                              })}
-
-                              <TouchableOpacity
-                                onPress={onOpenItemFrequencyModal}
-                                className={`mt-1 py-2 border rounded-xl items-center flex-row justify-center ${isDark ? 'bg-indigo-600/20 border-indigo-500/30 active:bg-indigo-600/30' : 'bg-indigo-50 border-indigo-200 active:bg-indigo-100'}`}
-                              >
-                                <Sparkles size={13} color="#6366F1" />
-                                <Text className={`font-bold text-xs ml-1.5 ${isDark ? 'text-indigo-300' : 'text-indigo-700'}`}>
-                                  View All Item Rankings ({activeItems.length} dishes)
-                                </Text>
-                              </TouchableOpacity>
-                            </View>
-                          )}
-                        </View>
-                      )}
+                  {activePayments.unpaid.amount > 0 && (
+                    <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-rose-950/20 border-rose-500/30' : 'bg-rose-50 border-rose-200'}`}>
+                      <Text className="text-rose-500 text-[10px] font-bold uppercase">Unpaid / Running</Text>
+                      <Text className="text-rose-500 font-black text-base mt-1" numberOfLines={1}>
+                        ₹{activePayments.unpaid.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                      </Text>
+                      <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                        {activePayments.unpaid.count} running tables
+                      </Text>
                     </View>
                   )}
                 </View>
-
-                <Text className="text-[11px] text-slate-500 italic ml-1">
-                  Tip: Tap any order to view full bill details and reprint receipts.
-                </Text>
               </View>
-            );
+            )}
+
+            {/* Tab 3: ITEM FREQUENCY */}
+            {summaryTab === 'ITEMS' && (
+              <View className="pt-2 gap-1.5">
+                {activeItems.length === 0 ? (
+                  <View className="py-4 items-center">
+                    <Text className="text-slate-500 text-xs">No items sold recorded for this period</Text>
+                  </View>
+                ) : (
+                  <View className="gap-1.5">
+                    {activeItems.slice(0, 4).map((it: any, idx: number) => {
+                      const maxQty = activeItems[0]?.qty || 1;
+                      const widthPct = Math.max(8, Math.min(100, (it.qty / maxQty) * 100));
+                      return (
+                        <View key={`${it.itemName}-${it.variantName || ''}-${idx}`} className={`border p-2.5 rounded-2xl relative overflow-hidden ${isDark ? 'bg-slate-950/70 border-slate-800/80' : 'bg-slate-50 border-slate-200'}`}>
+                          <View
+                            style={{ width: `${widthPct}%` }}
+                            className="absolute left-0 top-0 bottom-0 bg-indigo-500/10 rounded-2xl"
+                          />
+                          <View className="flex-row items-center justify-between relative z-10">
+                            <View className="flex-row items-center flex-1 mr-2">
+                              <View className={`w-5 h-5 rounded-full items-center justify-center mr-2 shrink-0 ${idx === 0 ? 'bg-amber-500/20 border border-amber-500/40' :
+                                idx === 1 ? 'bg-slate-400/20 border border-slate-400/40' :
+                                  idx === 2 ? 'bg-amber-700/20 border border-amber-700/40' :
+                                    (isDark ? 'bg-slate-800' : 'bg-slate-200')
+                                }`}>
+                                <Text className={`text-[10px] font-black ${idx === 0 ? 'text-amber-500' :
+                                  idx === 1 ? (isDark ? 'text-slate-300' : 'text-slate-700') :
+                                    idx === 2 ? 'text-amber-600' :
+                                      (isDark ? 'text-slate-400' : 'text-slate-600')
+                                  }`}>
+                                  #{idx + 1}
+                                </Text>
+                              </View>
+                              <View className="flex-1">
+                                <Text className={`text-xs font-bold ${isDark ? 'text-white' : 'text-slate-900'}`} numberOfLines={1}>
+                                  {it.itemName}
+                                </Text>
+                                {it.variantName ? (
+                                  <Text className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`} numberOfLines={1}>{it.variantName}</Text>
+                                ) : null}
+                              </View>
+                            </View>
+
+                            <View className="items-end shrink-0">
+                              <View className="bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded-lg">
+                                <Text className="text-emerald-500 font-black text-xs">x{it.qty} sold</Text>
+                              </View>
+                              <Text className={`text-[10px] font-bold mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                                ₹{it.revenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                              </Text>
+                            </View>
+                          </View>
+                        </View>
+                      );
+                    })}
+
+                    <TouchableOpacity
+                      onPress={onOpenItemFrequencyModal}
+                      className={`mt-1 py-2 border rounded-xl items-center flex-row justify-center ${isDark ? 'bg-indigo-600/20 border-indigo-500/30 active:bg-indigo-600/30' : 'bg-indigo-50 border-indigo-200 active:bg-indigo-100'}`}
+                    >
+                      <Sparkles size={13} color="#6366F1" />
+                      <Text className={`font-bold text-xs ml-1.5 ${isDark ? 'text-indigo-300' : 'text-indigo-700'}`}>
+                        View All Item Rankings ({activeItems.length} dishes)
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            )}
+          </View>
+        )}
+      </View>
+
+      <Text className="text-[11px] text-slate-500 italic ml-1">
+        Tip: Tap any order to view full bill details and reprint receipts.
+      </Text>
+    </View>
+  );
 });
 
 export const RunningOrdersScreen = () => {
   const insets = useSafeAreaInsets();
-  const { orders, subscribeToOrders, isLoading, totalOrdersCount: serverTotalCount, serverStats, loadMoreOrders, currentLimit } = useOrderStore();
+  const { orders, subscribeToOrders, isLoading, loadAllOrders, currentLimit, fetchTotalOrdersCount } = useOrderStore();
   const { tenant, locations, activeLocationId, branding, features } = useTenantStore();
   const { settings } = usePrinterStore();
   const { user } = useAuthStore();
@@ -686,7 +687,7 @@ export const RunningOrdersScreen = () => {
   const isPaymentsEnabled = features?.paymentsEnabled !== false;
 
   // Location filter: defaults to active branch or 'ALL'
-  
+
   // Defer heavy analytics until JS thread is idle (requestIdleCallback) for 60 FPS slide transition
   const [isReady, setIsReady] = useState(false);
   useEffect(() => {
@@ -711,6 +712,8 @@ export const RunningOrdersScreen = () => {
 
   // Single Master Scope for both Summary Dashboard & Order List: 'TODAY' vs 'ALL'
   const [timeScope, setTimeScope] = useState<'TODAY' | 'ALL'>('TODAY');
+  const LAZY_PAGE_SIZE = 150;
+  const [visibleCount, setVisibleCount] = useState<number>(LAZY_PAGE_SIZE);
   const [summaryTab, setSummaryTab] = useState<'OVERVIEW' | 'PAYMENTS' | 'ITEMS'>('OVERVIEW');
   const [isSummaryExpanded, setIsSummaryExpanded] = useState<boolean>(true);
   const [isItemFrequencyModalOpen, setItemFrequencyModalOpen] = useState(false);
@@ -745,12 +748,23 @@ export const RunningOrdersScreen = () => {
     }
   }, [activeLocationId, locations, selectedLocationId, isClientAdmin, staffBranch]);
 
-  // Subscribe dynamically to the selected location
+  // Subscribe dynamically: Today stays fast on recent window (+ auto-expands for >150 today); All Orders loads complete history
   useEffect(() => {
     if (!tenant?.id) return;
-    const unsub = subscribeToOrders(selectedLocationId);
+    const unsub = subscribeToOrders(selectedLocationId, timeScope === 'ALL' ? null : undefined);
+    if (timeScope !== 'ALL') {
+      void fetchTotalOrdersCount(selectedLocationId, true);
+    }
     return () => unsub();
   }, [tenant?.id, selectedLocationId, locations.length]);
+
+  // When user switches to "All Orders", load full history so all statistics & counts are 100% exact
+  useEffect(() => {
+    if (!tenant?.id) return;
+    if (timeScope === 'ALL' && currentLimit !== null) {
+      loadAllOrders(selectedLocationId);
+    }
+  }, [timeScope, selectedLocationId, tenant?.id, currentLimit, loadAllOrders]);
 
   // Base filtered orders list (by location, search query, and order type filter)
   const baseFilteredOrders = useMemo(() => {
@@ -758,15 +772,21 @@ export const RunningOrdersScreen = () => {
     const cleanQ = q.replace(/^#/, '').trim();
 
     return orders.filter(o => {
-      // 1. Status Filter: In Orders History, show settled/completed and CANCELLED orders (excluded from revenue).
-      // Exclude active running orders and active tables with pending bill requests.
+      // 1. Status Filter: In Orders History, ALWAYS show settled/completed AND CANCELLED orders
+      // (cancelled orders are displayed in the list, excluded from financial/count calculations).
+      // Exclude active RUNNING / unsettled orders.
       const status = String(o.status || '').toUpperCase();
-      if (status === 'RUNNING' || o.billRequested === true) {
-        return false;
-      }
-      const isSettledOrCompleted = status === 'COMPLETED' || status === 'SETTLED' || status === 'CANCELLED' || o.paymentStatus === 'PAID';
-      if (!isSettledOrCompleted) {
-        return false;
+      if (status !== 'CANCELLED') {
+        if (status === 'RUNNING' || o.billRequested === true) {
+          return false;
+        }
+        const isSettledOrCompleted =
+          status === 'COMPLETED' ||
+          status === 'SETTLED' ||
+          String(o.paymentStatus || '').toUpperCase() === 'PAID';
+        if (!isSettledOrCompleted) {
+          return false;
+        }
       }
 
       // Order type filter
@@ -856,12 +876,13 @@ export const RunningOrdersScreen = () => {
     });
   }, [orders, search, selectedOrderTypeFilter]);
 
-  // Pre-calculate start and end of Today in ms once
+  // Pre-calculate start and end of Today in ms once (updates automatically across midnight)
+  const todayDateKey = new Date().toDateString();
   const { startOfTodayMs, endOfTodayMs } = useMemo(() => {
     const d = new Date();
     const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     return { startOfTodayMs: start, endOfTodayMs: start + 86400000 };
-  }, []);
+  }, [todayDateKey]);
 
   // Fast timestamp helper without allocating Date objects per check
   const getOrderTimestamp = (o: any): number => {
@@ -887,10 +908,23 @@ export const RunningOrdersScreen = () => {
     });
   }, [baseFilteredOrders, startOfTodayMs, endOfTodayMs]);
 
-  // Orders list rendered in FlatList: O(1) instantaneous pointer switch
+  // Orders list filtered for active scope: O(1) switch; rendered lazily 150 at a time for smooth scrolling
   const filteredOrders = useMemo(() => {
     return timeScope === 'TODAY' ? todayOrders : baseFilteredOrders;
   }, [timeScope, todayOrders, baseFilteredOrders]);
+
+  // Reset lazy-loading page window when scope, branch, type filter, or search changes
+  useEffect(() => {
+    setVisibleCount(LAZY_PAGE_SIZE);
+  }, [timeScope, selectedLocationId, selectedOrderTypeFilter, search]);
+
+  const displayedOrders = useMemo(() => {
+    return filteredOrders.slice(0, visibleCount);
+  }, [filteredOrders, visibleCount]);
+
+  const handleLoadMoreVisible = useCallback(() => {
+    setVisibleCount(prev => (prev < filteredOrders.length ? prev + LAZY_PAGE_SIZE : prev));
+  }, [filteredOrders.length]);
 
   // Rich KPIs & Analytics Calculations (pre-calculated once, independent of timeScope toggle)
   const stats = useMemo(() => {
@@ -898,21 +932,12 @@ export const RunningOrdersScreen = () => {
     const isCancelled = (o: any) => String(o.status || '').toUpperCase() === 'CANCELLED';
     const validBaseOrders = baseFilteredOrders.filter(o => !isCancelled(o));
     const validTodayOrders = todayOrders.filter(o => !isCancelled(o));
+    const cancelledCount = baseFilteredOrders.length - validBaseOrders.length;
+    const todayCancelledCount = todayOrders.length - validTodayOrders.length;
 
-    const isFiltered = selectedOrderTypeFilter !== 'ALL' || Boolean(search.trim());
-    const useServerAllTotals = !isFiltered && serverStats && serverStats.totalOrdersCount > validBaseOrders.length;
-
-    const totalOrdersCount = isFiltered
-      ? validBaseOrders.length
-      : (useServerAllTotals
-          ? serverStats!.totalOrdersCount
-          : (validBaseOrders.length > 0 ? validBaseOrders.length : (serverTotalCount ?? 0)));
-    const totalDiscount = useServerAllTotals
-      ? (serverStats?.totalDiscount ?? 0)
-      : validBaseOrders.reduce((sum, o) => sum + (Number(o.discount) || 0), 0);
-    const totalRevenue = useServerAllTotals
-      ? serverStats!.totalRevenue
-      : validBaseOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0) + (Number(o.discount) || 0), 0);
+    const totalOrdersCount = validBaseOrders.length;
+    const totalDiscount = validBaseOrders.reduce((sum, o) => sum + (Number(o.discount) || 0), 0);
+    const totalRevenue = validBaseOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0) + (Number(o.discount) || 0), 0);
     const averageOrderValue = totalOrdersCount > 0 ? totalRevenue / totalOrdersCount : 0;
 
     const todayOrdersCount = validTodayOrders.length;
@@ -956,16 +981,11 @@ export const RunningOrdersScreen = () => {
     const todayCounterCount = todayBreakdown.counter;
     const todayOnlineCount = todayBreakdown.online;
 
-    const serverCatSum = serverStats
-      ? serverStats.dineInCount + serverStats.pickupCount + serverStats.takeawayCount + serverStats.counterCount + serverStats.onlineCount
-      : 0;
-    const useServerCats = Boolean(useServerAllTotals && serverCatSum > 0);
-
-    const dineInCount = useServerCats ? serverStats!.dineInCount : allBreakdown.dineIn;
-    const pickupCount = useServerCats ? serverStats!.pickupCount : allBreakdown.pickup;
-    const takeawayCount = useServerCats ? serverStats!.takeawayCount : allBreakdown.takeaway;
-    const counterCount = useServerCats ? serverStats!.counterCount : allBreakdown.counter;
-    const onlineCount = useServerCats ? serverStats!.onlineCount : allBreakdown.online;
+    const dineInCount = allBreakdown.dineIn;
+    const pickupCount = allBreakdown.pickup;
+    const takeawayCount = allBreakdown.takeaway;
+    const counterCount = allBreakdown.counter;
+    const onlineCount = allBreakdown.online;
 
     const emptyPayments = {
       cash: { amount: 0, count: 0, percent: 0 },
@@ -980,10 +1000,15 @@ export const RunningOrdersScreen = () => {
       return {
         totalOrdersCount,
         totalRevenue,
+        totalDiscount,
         averageOrderValue,
+        todayOrders,
         todayOrdersCount,
         todayRevenue,
+        todayDiscount,
         todayAvgOrder,
+        cancelledCount,
+        todayCancelledCount,
         todayDineInCount,
         todayPickupCount,
         todayTakeawayCount,
@@ -1189,6 +1214,8 @@ export const RunningOrdersScreen = () => {
       todayRevenue,
       todayDiscount,
       todayAvgOrder,
+      cancelledCount,
+      todayCancelledCount,
       todayDineInCount,
       todayPickupCount,
       todayTakeawayCount,
@@ -1215,7 +1242,7 @@ export const RunningOrdersScreen = () => {
       itemFrequencyAll,
       itemFrequencyToday
     };
-  }, [baseFilteredOrders, todayOrders, isReady, selectedOrderTypeFilter, search, serverTotalCount, serverStats]);
+  }, [baseFilteredOrders, todayOrders, isReady]);
 
   // Reprint Bill handler
   const handleReprintBill = async (order: any) => {
@@ -1305,7 +1332,7 @@ export const RunningOrdersScreen = () => {
         try {
           const { useCartStore } = require('../../store/cart.store');
           useCartStore.getState().clearCart(order.tableNo);
-        } catch (_) {}
+        } catch (_) { }
       }
 
       setSelectedOrder(null);
@@ -1334,7 +1361,7 @@ export const RunningOrdersScreen = () => {
         try {
           const { useCartStore } = require('../../store/cart.store');
           useCartStore.getState().clearCart(order.tableNo);
-        } catch (_) {}
+        } catch (_) { }
       }
       setSelectedOrder((prev: any) => prev ? { ...prev, status: 'COMPLETED' } : null);
       toast.success(
@@ -1384,13 +1411,13 @@ export const RunningOrdersScreen = () => {
         orders: state.orders.map((o: any) =>
           o.id === orderToCancel.id
             ? {
-                ...o,
-                status: 'CANCELLED',
-                cancelReason: reason.trim(),
-                cancelledBy,
-                cancelledByRole,
-                auditLog: [...(Array.isArray(o.auditLog) ? o.auditLog : []), newCancelEntry],
-              }
+              ...o,
+              status: 'CANCELLED',
+              cancelReason: reason.trim(),
+              cancelledBy,
+              cancelledByRole,
+              auditLog: [...(Array.isArray(o.auditLog) ? o.auditLog : []), newCancelEntry],
+            }
             : o
         ),
       }));
@@ -1399,7 +1426,7 @@ export const RunningOrdersScreen = () => {
       if (orderToCancel.tableNo) {
         const tNo = Number(orderToCancel.tableNo);
         await DBServices.updateTableStatusByNo(tNo, 'available', tenant?.id, locId);
-        DBServices.updateCart(tNo, [], tenant?.id, locId).catch(() => {});
+        DBServices.updateCart(tNo, [], tenant?.id, locId).catch(() => { });
         try {
           const { useCartStore } = require('../../store/cart.store');
           useCartStore.setState((state: any) => {
@@ -1414,19 +1441,19 @@ export const RunningOrdersScreen = () => {
                 : t
             ),
           }));
-        } catch (_) {}
+        } catch (_) { }
       }
 
       setSelectedOrder((prev: any) =>
         prev
           ? {
-              ...prev,
-              status: 'CANCELLED',
-              cancelReason: reason.trim(),
-              cancelledBy,
-              cancelledByRole,
-              auditLog: [...(Array.isArray(prev.auditLog) ? prev.auditLog : []), newCancelEntry],
-            }
+            ...prev,
+            status: 'CANCELLED',
+            cancelReason: reason.trim(),
+            cancelledBy,
+            cancelledByRole,
+            auditLog: [...(Array.isArray(prev.auditLog) ? prev.auditLog : []), newCancelEntry],
+          }
           : null
       );
       toast.info(`Order #${orderToCancel.aggregatorOrderId || orderToCancel.kotNo} cancelled (excluded from revenue).`);
@@ -1487,7 +1514,11 @@ export const RunningOrdersScreen = () => {
     <SafeAreaView className={`flex-1 ${isDark ? 'bg-[#090D1A]' : 'bg-slate-50'}`}>
       <Header
         title="Orders History"
-        subtitle={timeScope === 'TODAY' ? `${todayOrders.length} Today's Orders` : stats.totalOrdersCount > filteredOrders.length ? `Showing latest ${filteredOrders.length} of ${stats.totalOrdersCount} Total Orders` : `${stats.totalOrdersCount} Total Orders`}
+        subtitle={
+          timeScope === 'TODAY'
+            ? `${stats.todayOrdersCount} Today's Orders${stats.todayCancelledCount > 0 ? ` (${stats.todayCancelledCount} cancelled)` : ''}`
+            : `${stats.totalOrdersCount} Total Orders${stats.cancelledCount > 0 ? ` (${stats.cancelledCount} cancelled)` : ''}`
+        }
         rightElement={
           <TouchableOpacity
             onPress={() => setDownloadModalOpen(true)}
@@ -1534,9 +1565,8 @@ export const RunningOrdersScreen = () => {
         )}
 
         {/* Full-Width Search Input */}
-        <View className={`flex-row items-center border rounded-2xl px-3.5 py-2.5 ${
-          isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
-        }`}>
+        <View className={`flex-row items-center border rounded-2xl px-3.5 py-2.5 ${isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
+          }`}>
           <Search size={16} color={isDark ? '#94A3B8' : '#64748B'} />
           <TextInput
             placeholder="Search by Bill #, KOT #, Table, Item, or Cashier..."
@@ -1606,10 +1636,12 @@ export const RunningOrdersScreen = () => {
       </View>
 
       {/* Orders List with Analytics Header */}
-      {isLoading ? (
+      {(isLoading || (timeScope === 'ALL' && currentLimit !== null)) ? (
         <View className="flex-1 justify-center items-center">
           <ActivityIndicator size="large" color="#5D3FD3" />
-          <Text className="text-slate-400 text-xs font-medium mt-3">Loading orders history...</Text>
+          <Text className="text-slate-400 text-xs font-medium mt-3">
+            {timeScope === 'ALL' ? 'Loading all orders & exact totals...' : "Loading today's orders..."}
+          </Text>
         </View>
       ) : (
         <FlatList
@@ -1617,14 +1649,16 @@ export const RunningOrdersScreen = () => {
           style={{ flex: 1 }}
           showsVerticalScrollIndicator={true}
           key={ordersGridColumns}
-          data={filteredOrders}
+          data={displayedOrders}
           numColumns={ordersGridColumns}
           keyExtractor={(item, index) => `${item.id || 'order'}-${index}`}
-          initialNumToRender={10}
-          maxToRenderPerBatch={8}
-          windowSize={3}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={5}
           removeClippedSubviews={Platform.OS === 'android'}
           updateCellsBatchingPeriod={40}
+          onEndReached={handleLoadMoreVisible}
+          onEndReachedThreshold={0.4}
           contentContainerStyle={{
             padding: 12,
             paddingBottom: Math.max(insets.bottom + 36, 52),
@@ -1634,15 +1668,15 @@ export const RunningOrdersScreen = () => {
           }}
           ListHeaderComponent={listHeader}
           ListFooterComponent={
-            timeScope === 'ALL' && currentLimit && stats.totalOrdersCount > filteredOrders.length ? (
+            displayedOrders.length < filteredOrders.length ? (
               <View className="py-4 items-center">
                 <TouchableOpacity
-                  onPress={loadMoreOrders}
-                  className="bg-indigo-600/30 border border-indigo-500/40 px-5 py-3 rounded-2xl flex-row items-center active:bg-indigo-600/50"
+                  onPress={handleLoadMoreVisible}
+                  className="bg-indigo-600/25 border border-indigo-500/40 px-5 py-3 rounded-2xl flex-row items-center active:bg-indigo-600/45"
                 >
                   <RefreshCw size={14} color="#A78BFA" />
                   <Text className="text-purple-200 font-bold text-xs ml-2">
-                    Load More Past Orders (Showing {filteredOrders.length} of {stats.totalOrdersCount})
+                    Showing {displayedOrders.length} of {filteredOrders.length} orders • Load next {Math.min(LAZY_PAGE_SIZE, filteredOrders.length - displayedOrders.length)}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -1700,31 +1734,29 @@ export const RunningOrdersScreen = () => {
                   </Text>
                 </TouchableOpacity>
 
-                <View className={`px-3 py-1 rounded-full ${
-                    selectedOrder.orderType === 'ONLINE_ZOMATO'
-                      ? 'bg-rose-500/20 border border-rose-500/40'
-                      : selectedOrder.orderType === 'ONLINE_SWIGGY'
+                <View className={`px-3 py-1 rounded-full ${selectedOrder.orderType === 'ONLINE_ZOMATO'
+                    ? 'bg-rose-500/20 border border-rose-500/40'
+                    : selectedOrder.orderType === 'ONLINE_SWIGGY'
                       ? 'bg-orange-500/20 border border-orange-500/40'
                       : selectedOrder.orderType === 'PICKUP'
-                      ? 'bg-purple-500/20 border border-purple-500/40'
-                      : 'bg-blue-500/20 border border-blue-500/40'
+                        ? 'bg-purple-500/20 border border-purple-500/40'
+                        : 'bg-blue-500/20 border border-blue-500/40'
                   }`}>
-                  <Text className={`text-xs font-bold ${
-                    selectedOrder.orderType === 'ONLINE_ZOMATO'
+                  <Text className={`text-xs font-bold ${selectedOrder.orderType === 'ONLINE_ZOMATO'
                       ? 'text-rose-300'
                       : selectedOrder.orderType === 'ONLINE_SWIGGY'
-                      ? 'text-orange-300'
-                      : selectedOrder.orderType === 'PICKUP'
-                      ? 'text-purple-300'
-                      : 'text-blue-300'
-                  }`}>
+                        ? 'text-orange-300'
+                        : selectedOrder.orderType === 'PICKUP'
+                          ? 'text-purple-300'
+                          : 'text-blue-300'
+                    }`}>
                     {selectedOrder.orderType === 'ONLINE_ZOMATO'
                       ? '🔴 Zomato Online'
                       : selectedOrder.orderType === 'ONLINE_SWIGGY'
-                      ? '🟠 Swiggy Online'
-                      : selectedOrder.orderType === 'PICKUP'
-                      ? 'Pick Up'
-                      : (selectedOrder.tableNo ? `Table ${selectedOrder.tableNo}` : 'Takeaway')}
+                        ? '🟠 Swiggy Online'
+                        : selectedOrder.orderType === 'PICKUP'
+                          ? 'Pick Up'
+                          : (selectedOrder.tableNo ? `Table ${selectedOrder.tableNo}` : 'Takeaway')}
                   </Text>
                 </View>
               </View>
@@ -1818,20 +1850,18 @@ export const RunningOrdersScreen = () => {
                   </View>
                   <View className="flex-row items-center shrink-0">
                     <Text className="text-xs text-slate-400 font-medium">Status:</Text>
-                    <View className={`ml-1.5 px-2.5 py-0.5 rounded-full border ${
-                      String(selectedOrder.status || '').toUpperCase() === 'CANCELLED'
+                    <View className={`ml-1.5 px-2.5 py-0.5 rounded-full border ${String(selectedOrder.status || '').toUpperCase() === 'CANCELLED'
                         ? 'bg-rose-500/20 border-rose-500/40'
                         : String(selectedOrder.status || '').toUpperCase() === 'RUNNING'
-                        ? 'bg-amber-500/20 border-amber-500/40'
-                        : 'bg-emerald-500/20 border-emerald-500/30'
-                    }`}>
-                      <Text className={`text-xs font-black uppercase ${
-                        String(selectedOrder.status || '').toUpperCase() === 'CANCELLED'
+                          ? 'bg-amber-500/20 border-amber-500/40'
+                          : 'bg-emerald-500/20 border-emerald-500/30'
+                      }`}>
+                      <Text className={`text-xs font-black uppercase ${String(selectedOrder.status || '').toUpperCase() === 'CANCELLED'
                           ? 'text-rose-400'
                           : String(selectedOrder.status || '').toUpperCase() === 'RUNNING'
-                          ? 'text-amber-300'
-                          : 'text-emerald-400'
-                      }`}>
+                            ? 'text-amber-300'
+                            : 'text-emerald-400'
+                        }`}>
                         {selectedOrder.status || 'COMPLETED'}
                       </Text>
                     </View>
@@ -1942,8 +1972,8 @@ export const RunningOrdersScreen = () => {
                         {isCancelledOrder
                           ? 'Bill Amount (Cancelled)'
                           : (selectedOrder.orderType === 'COUNTER' || selectedOrder.orderType === 'counter')
-                          ? 'Total Amount'
-                          : 'Total Paid'}
+                            ? 'Total Amount'
+                            : 'Total Paid'}
                       </Text>
                       <View className="items-end">
                         {isCancelledOrder ? (

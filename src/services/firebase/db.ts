@@ -809,6 +809,7 @@ export const DBServices = {
     const nowIso = new Date().toISOString();
     await updateDoc(orderRef, cleanFirestoreData({
       status: 'CANCELLED',
+      billRequested: false,
       cancelReason: params.reason.trim(),
       cancelledBy: params.cancelledBy || 'Admin',
       cancelledByRole: params.cancelledByRole || 'ADMIN',
