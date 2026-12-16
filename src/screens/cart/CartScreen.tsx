@@ -9,7 +9,7 @@ import { useRoute, useNavigation } from '@react-navigation/native';
 import { Header } from '../../components/common/Header';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
-import { useCartStore, consolidateCartItems } from '../../store/cart.store';
+import { useCartStore, consolidateCartItems, wasTableClearedRemotely } from '../../store/cart.store';
 import { useTableStore } from '../../store/table.store';
 import { useOrderStore } from '../../store/order.store';
 import { useMenuStore } from '../../store/menu.store';
@@ -41,6 +41,7 @@ export const CartScreen = () => {
 
   const { carts, clearCart, markAsSent, updateQuantity, removeItem } = useCartStore();
   const { orders } = useOrderStore();
+  const { tables } = useTableStore();
   const { tenant, branding, features, locations, activeLocationId } = useTenantStore();
   const { settings } = usePrinterStore();
   const { user } = useAuthStore();
@@ -50,6 +51,11 @@ export const CartScreen = () => {
   const isSingleKotMode = settings.printerWorkflowMode === 'SINGLE_KOT_ONLY' || settings.printerWorkflowMode === 'TOKEN_ONLY';
   const canManageItemRemoval = isManagerOrAdminRole(user?.role);
   const [printedBillNo, setPrintedBillNo] = useState<number | null>(null);
+
+  const currentTableForTable = useMemo(() => {
+    if (tableNo === 0) return null;
+    return tables.find((t: any) => Number(t.tableNo) === Number(tableNo)) || null;
+  }, [tables, tableNo]);
 
   const runningOrderForTable = useMemo(() => {
     if (tableNo === 0) return null;
@@ -62,7 +68,7 @@ export const CartScreen = () => {
     tableNo !== 0 && (
       runningOrderForTable?.billPrinted === true ||
       printedBillNo !== null ||
-      (useTableStore.getState().tables.find((t: any) => Number(t.tableNo) === Number(tableNo)) as any)?.billPrinted === true
+      (currentTableForTable as any)?.billPrinted === true
     )
   );
 
@@ -147,17 +153,24 @@ export const CartScreen = () => {
         }
 
         lastCartOrderSigRef.current = '';
-        if ((carts[tableNo] || []).length === 0) {
-          const currentTable = useTableStore.getState().tables.find((t: any) => Number(t.tableNo) === Number(tableNo));
-          if (currentTable && currentTable.status !== 'available' && (currentTable as any).cartItems && (currentTable as any).cartItems.length > 0) {
-            useCartStore.getState().syncRemoteCarts({ [tableNo]: (currentTable as any).cartItems });
+        const latestTable = currentTableForTable || useTableStore.getState().tables.find((t: any) => Number(t.tableNo) === Number(tableNo));
+        const remoteTableItems = (latestTable as any)?.cartItems || [];
+        if (latestTable && latestTable.status === 'available' && remoteTableItems.length === 0) {
+          if ((carts[tableNo] || []).length > 0) {
+            const rawUpd: any = (latestTable as any)?.updatedAt;
+            const tableUpdMs = rawUpd?.toMillis ? rawUpd.toMillis() : (rawUpd?.seconds ? rawUpd.seconds * 1000 : (typeof rawUpd === 'number' ? rawUpd : 0));
+            if (wasTableClearedRemotely(tableNo, tableUpdMs)) {
+              clearCart(tableNo, { cancelRunning: false, skipRemote: true });
+            }
           }
+        } else if ((carts[tableNo] || []).length === 0 && latestTable && latestTable.status !== 'available' && remoteTableItems.length > 0) {
+          useCartStore.getState().syncRemoteCarts({ [tableNo]: remoteTableItems });
         }
       } catch (err) {
         console.warn('Error syncing running order into CartScreen:', err);
       }
     }
-  }, [tableNo, runningOrderForTable]);
+  }, [tableNo, runningOrderForTable, currentTableForTable]);
   const rawItemsSum = cartItems.reduce((sum, i) => sum + (i.price * i.qty), 0);
   const totalUnits = useMemo(() => cartItems.reduce((sum, i) => sum + (i.qty || 0), 0), [cartItems]);
 
@@ -273,8 +286,12 @@ export const CartScreen = () => {
 
       await Promise.all([orderPromise, tablePromise, printPromise]);
 
-      // 4. Mark cart items as sent and return to Home
-      markAsSent(tableNo);
+      // 4. For temporary Pick Up / Quick Sale (tableNo === 0), clear cart after KOT; for tables, mark items as sent
+      if (tableNo === 0) {
+        clearCart(0, { cancelRunning: false });
+      } else {
+        markAsSent(tableNo);
+      }
       if (kotPrintError && !kotPrintError?.message?.includes('Expo Go') && buffer && kitchenTarget) {
         useToastStore.getState().showToast({
           type: 'warning',

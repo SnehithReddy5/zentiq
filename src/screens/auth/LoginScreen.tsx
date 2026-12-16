@@ -417,6 +417,21 @@ export const LoginScreen = () => {
         (matchedUser.assignedLocationId && locs.some(l => l.id === matchedUser.assignedLocationId) ? matchedUser.assignedLocationId : null) ||
         (locs[0]?.id || null);
 
+      // Isolate session state cleanly when switching account or restaurant
+      const prevUserId = useAuthStore.getState().user?.id;
+      const prevTenantId = useTenantStore.getState().tenant?.id;
+      try {
+        require('../../store/order.store').useOrderStore.getState().resetOrders();
+        require('../../store/table.store').useTableStore.getState().resetTables();
+        require('../../store/menu.store').useMenuStore.getState().resetMenu();
+        if (
+          (prevTenantId && prevTenantId !== targetTenantId) ||
+          (prevUserId && prevUserId !== matchedUser.id)
+        ) {
+          require('../../store/cart.store').useCartStore.getState().resetLocalCarts();
+        }
+      } catch (_) {}
+
       // Commit session immediately with resolved branch so user enters the exact branch right away
       setUser({ ...matchedUser, lastActiveLocationId: preferredLocId });
       setLocations(locs);

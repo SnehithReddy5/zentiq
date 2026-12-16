@@ -1329,18 +1329,28 @@ export const RunningOrdersScreen = () => {
       // 1. Print Receipt Bill to Billing printer
       await handleReprintBill(order);
 
+      const wasRunning = String(order.status || '').toUpperCase() === 'RUNNING';
+      const hasOtherRunning = order.tableNo
+        ? useOrderStore.getState().orders.some(
+            (o: any) =>
+              o.id !== order.id &&
+              Number(o.tableNo) === Number(order.tableNo) &&
+              (o.status === 'RUNNING' || o.status === 'running')
+          )
+        : false;
+
       // 2. Mark order as COMPLETED
       await DBServices.updateOrderStatus(order.id, 'COMPLETED', tenant?.id, order.locationId || activeLocationId);
       useOrderStore.setState((state) => ({
         orders: state.orders.map((o: any) => (o.id === order.id ? { ...o, status: 'COMPLETED' } : o)),
       }));
 
-      // 3. Clear table and cart
-      if (order.tableNo) {
+      // 3. Clear table and cart only when settling an active running table with no other active running order
+      if (order.tableNo && wasRunning && !hasOtherRunning) {
         await DBServices.updateTableStatusByNo(order.tableNo, 'available', tenant?.id, order.locationId || activeLocationId);
         try {
           const { useCartStore } = require('../../store/cart.store');
-          useCartStore.getState().clearCart(order.tableNo);
+          useCartStore.getState().clearCart(order.tableNo, { cancelRunning: false });
         } catch (_) { }
       }
 
@@ -1361,15 +1371,24 @@ export const RunningOrdersScreen = () => {
   // Mark Food Ready / Handed to Delivery Partner
   const handleMarkFoodReady = async (order: any) => {
     try {
+      const wasRunning = String(order.status || '').toUpperCase() === 'RUNNING';
+      const hasOtherRunning = order.tableNo
+        ? useOrderStore.getState().orders.some(
+            (o: any) =>
+              o.id !== order.id &&
+              Number(o.tableNo) === Number(order.tableNo) &&
+              (o.status === 'RUNNING' || o.status === 'running')
+          )
+        : false;
       await DBServices.updateOrderStatus(order.id, 'COMPLETED', tenant?.id, order.locationId || activeLocationId);
       useOrderStore.setState((state) => ({
         orders: state.orders.map((o: any) => (o.id === order.id ? { ...o, status: 'COMPLETED' } : o)),
       }));
-      if (order.tableNo) {
+      if (order.tableNo && wasRunning && !hasOtherRunning) {
         await DBServices.updateTableStatusByNo(order.tableNo, 'available', tenant?.id, order.locationId || activeLocationId);
         try {
           const { useCartStore } = require('../../store/cart.store');
-          useCartStore.getState().clearCart(order.tableNo);
+          useCartStore.getState().clearCart(order.tableNo, { cancelRunning: false });
         } catch (_) { }
       }
       setSelectedOrder((prev: any) => prev ? { ...prev, status: 'COMPLETED' } : null);
@@ -1445,8 +1464,17 @@ export const RunningOrdersScreen = () => {
         )
       );
 
-      // Free linked table & clear its draft cart without removing the order from history
-      if (orderToCancel.tableNo) {
+      // Free linked table & clear its draft cart ONLY when cancelling a live RUNNING order with no newer active order on that table
+      const wasRunningCancelled = String(orderToCancel.status || '').toUpperCase() === 'RUNNING';
+      const hasOtherRunningOnTable = orderToCancel.tableNo
+        ? useOrderStore.getState().orders.some(
+            (o: any) =>
+              o.id !== orderToCancel.id &&
+              Number(o.tableNo) === Number(orderToCancel.tableNo) &&
+              (o.status === 'RUNNING' || o.status === 'running')
+          )
+        : false;
+      if (orderToCancel.tableNo && wasRunningCancelled && !hasOtherRunningOnTable) {
         const tNo = Number(orderToCancel.tableNo);
         await DBServices.updateTableStatusByNo(tNo, 'available', tenant?.id, locId);
         DBServices.updateCart(tNo, [], tenant?.id, locId).catch(() => { });

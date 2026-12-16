@@ -12,7 +12,7 @@ import { VariantSelectionSheet } from './components/VariantSelectionSheet';
 import { ItemCustomizationSheet } from './components/ItemCustomizationSheet';
 import { useThemeStore } from '../../store/theme.store';
 import { useMenuStore } from '../../store/menu.store';
-import { useCartStore, consolidateCartItems, getCartItemKey } from '../../store/cart.store';
+import { useCartStore, consolidateCartItems, getCartItemKey, wasTableClearedRemotely } from '../../store/cart.store';
 import { useTableStore } from '../../store/table.store';
 import { useOrderStore } from '../../store/order.store';
 import { usePrinterStore } from '../../store/printer.store';
@@ -22,7 +22,8 @@ import { useTenantStore } from '../../store/tenant.store';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { printerService } from '../../services/printer/printer.service';
 import { ESCPOSService } from '../../services/printer/escpos.service';
-import { arrayUnion } from 'firebase/firestore';
+import { arrayUnion, collection, getDocs, query, where } from 'firebase/firestore';
+import { db } from '../../services/firebase/config';
 import { DBServices } from '../../services/firebase/db';
 import { Button } from '../../components/common/Button';
 import { ReasonPromptModal } from '../../components/common/ReasonPromptModal';
@@ -81,7 +82,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
   const rawWorkflowMode = printerSettings.printerWorkflowMode || 'DUAL_PRINTER';
   const isDualPrinterMode = rawWorkflowMode === 'DUAL_PRINTER' || rawWorkflowMode === 'RESTAURANT';
   const isSingleKotMode = rawWorkflowMode === 'SINGLE_KOT_ONLY' || rawWorkflowMode === 'TOKEN_ONLY';
-  const { carts, setCarts, addItem, removeItem, updateQuantity, markAsSent, clearCart } = useCartStore();
+  const { carts, setCarts, addItem, removeItem, updateQuantity, markAsSent, discardDraftItems, clearCart } = useCartStore();
   const { tables } = useTableStore();
   const { orders } = useOrderStore();
   const { settings } = usePrinterStore();
@@ -106,6 +107,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
   }, [tables, tableNo]);
 
   const runningOrder = useMemo(() => {
+    if (tableNo === 0) return null;
     return orders.find(
       (o: any) => (o.status === 'RUNNING' || o.status === 'running') && Number(o.tableNo) === Number(tableNo)
     );
@@ -210,17 +212,25 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
         }
 
         lastSyncedOrderSigRef.current = '';
-        if (cartItems.length === 0) {
-          const currentTable = useTableStore.getState().tables.find((t: any) => Number(t.tableNo) === Number(tableNo));
-          if (currentTable && currentTable.status !== 'available' && (currentTable as any).cartItems && (currentTable as any).cartItems.length > 0) {
-            useCartStore.getState().syncRemoteCarts({ [tableNo]: (currentTable as any).cartItems });
+        const latestTable = useTableStore.getState().tables.find((t: any) => Number(t.tableNo) === Number(tableNo));
+        const remoteTableItems = (latestTable as any)?.cartItems || [];
+        if (latestTable && latestTable.status === 'available' && remoteTableItems.length === 0) {
+          // Table was settled & freed in Firestore: clear any leftover local cart items from previous customer
+          if ((carts[tableNo] || []).length > 0) {
+            const rawUpd: any = (latestTable as any)?.updatedAt;
+            const tableUpdMs = rawUpd?.toMillis ? rawUpd.toMillis() : (rawUpd?.seconds ? rawUpd.seconds * 1000 : (typeof rawUpd === 'number' ? rawUpd : 0));
+            if (wasTableClearedRemotely(tableNo, tableUpdMs)) {
+              clearCart(tableNo, { cancelRunning: false, skipRemote: true });
+            }
           }
+        } else if (cartItems.length === 0 && latestTable && latestTable.status !== 'available' && remoteTableItems.length > 0) {
+          useCartStore.getState().syncRemoteCarts({ [tableNo]: remoteTableItems });
         }
       } catch (err) {
         console.warn('Error syncing table running order into cart:', err);
       }
     }
-  }, [tableNo, runningOrder]);
+  }, [tableNo, runningOrder, currentTable]);
 
   const { cartTotal, cartItemCount } = useMemo(() => {
     let total = 0;
@@ -251,10 +261,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
           cancelText: 'Cancel Entire Order',
           destructive: true,
           onConfirm: () => {
-            const confirmedOnly = cartItems
-              .filter(i => (i.sentQty || 0) > 0)
-              .map(i => ({ ...i, qty: i.sentQty! }));
-            setCarts({ ...carts, [tableNo]: confirmedOnly });
+            discardDraftItems(tableNo);
             toast.info(`Draft additions removed for Table ${tableNo}`);
           },
           onCancel: () => {
@@ -358,21 +365,53 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
             if (tableNo !== 0) {
               DBServices.updateTableStatusByNo(tableNo, 'running', tenant?.id, activeLocationId || undefined).catch(() => { });
             }
-            const existingRunning = useOrderStore.getState().orders.find(
+            let existingRunning = useOrderStore.getState().orders.find(
               (o: any) => (o.status === 'RUNNING' || o.status === 'running') && Number(o.tableNo) === Number(tableNo)
             );
+            // Multi-device race guard: if another device JUST created a RUNNING doc for this table, reuse it instead of creating a duplicate
+            if (!existingRunning && tableNo !== 0 && tenant?.id) {
+              try {
+                const ordersCol = activeLocationId
+                  ? collection(db, 'tenants', tenant.id, 'locations', activeLocationId, 'orders')
+                  : collection(db, 'orders');
+                const serverRunSnap = await getDocs(query(ordersCol, where('status', 'in', ['RUNNING', 'running'])));
+                const matchedServerDoc = serverRunSnap.docs.find(d => Number(d.data()?.tableNo) === Number(tableNo));
+                if (matchedServerDoc) {
+                  existingRunning = { ...(matchedServerDoc.data() as any), id: matchedServerDoc.id };
+                }
+              } catch (_) {}
+            }
+
             const sentSnapshot = cartSnapshot.map(i => ({ ...i, sentQty: i.qty }));
             const nextSubtotal = sentSnapshot.reduce((s, i) => s + i.price * i.qty, 0);
 
             if (existingRunning && existingRunning.id) {
+              // Merge with any items already on existingRunning if server copy had items from another device
+              const mergedByKey = new Map<string, any>();
+              for (const srvIt of (Array.isArray(existingRunning.items) ? existingRunning.items : [])) {
+                const k = getCartItemKey(srvIt);
+                mergedByKey.set(k, { ...srvIt, sentQty: Number(srvIt.sentQty ?? 0) });
+              }
+              for (const locIt of sentSnapshot) {
+                const k = getCartItemKey(locIt);
+                const prev = mergedByKey.get(k);
+                const prevSent = Number(prev?.sentQty ?? 0);
+                const locQty = Number(locIt.qty || 1);
+                const nextQty = prev ? Math.max(Number(prev.qty || 1), locQty) : locQty;
+                const nextSent = Math.min(nextQty, Math.max(prevSent, locQty));
+                mergedByKey.set(k, { ...prev, ...locIt, qty: nextQty, sentQty: nextSent });
+              }
+              const finalizedItems = consolidateCartItems(Array.from(mergedByKey.values()));
+              const finalizedSubtotal = finalizedItems.reduce((s, i) => s + Number(i.price || 0) * Number(i.qty || 0), 0);
+
               await DBServices.updateOrder(
                 existingRunning.id,
                 {
                   kotNo,
                   status: 'RUNNING',
-                  items: sentSnapshot,
-                  subtotal: nextSubtotal,
-                  totalAmount: nextSubtotal,
+                  items: finalizedItems,
+                  subtotal: finalizedSubtotal,
+                  totalAmount: finalizedSubtotal,
                   billPrinted: false,
                   billNo: null,
                   auditLog: arrayUnion({
@@ -392,19 +431,19 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
               }
             } else if (tableNo !== 0) {
               const nowIso = new Date().toISOString();
-              await DBServices.createOrder({
+              const newOrderPayload = {
                 kotNo,
                 orderNumber: kotNo,
                 orderType,
                 tableNo,
                 captainId: user?.id || 'staff',
                 captainName: user?.name || 'Staff',
-                status: 'RUNNING',
-                paymentStatus: 'UNPAID',
+                status: 'RUNNING' as const,
+                paymentStatus: 'UNPAID' as const,
                 items: sentSnapshot,
                 auditLog: [
                   {
-                    action: 'CREATED',
+                    action: 'CREATED' as const,
                     message: `Order created & KOT #${kotNo} sent (${sentSnapshot.reduce((s, i) => s + i.qty, 0)} items)`,
                     actorName: user?.name || 'Staff',
                     actorRole: user?.role || undefined,
@@ -415,7 +454,16 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                 tax: 0,
                 totalAmount: nextSubtotal,
                 createdAt: new Date(),
-              }, tenant?.id, activeLocationId || undefined);
+              };
+              const createdOrderId = await DBServices.createOrder(newOrderPayload, tenant?.id, activeLocationId || undefined);
+              if (createdOrderId) {
+                const currentOrders = useOrderStore.getState().orders;
+                if (!currentOrders.some((o: any) => o.id === createdOrderId)) {
+                  useOrderStore.setState({
+                    orders: [{ ...newOrderPayload, id: createdOrderId } as any, ...currentOrders],
+                  });
+                }
+              }
             }
           } catch (persistErr) {
             console.warn('KOT persist to Firestore failed (non-critical):', persistErr);

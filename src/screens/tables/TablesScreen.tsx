@@ -156,13 +156,16 @@ export const TablesScreen: React.FC<TablesScreenProps> = ({
     setTimeout(() => setIsRefreshing(false), 450);
   }, [subscribeToTables, subscribeToOrders, activeLocationId]);
 
-  // Index running orders by table number for O(1) lookup
+  // Index newest running order by table number for O(1) lookup (orders are newest-first)
   const runningOrderMap = useMemo(() => {
     const map: Record<number, any> = {};
     orders.forEach(o => {
       const isRunning = o.status === 'RUNNING' || o.status === 'running';
       if (isRunning && o.tableNo !== undefined && o.tableNo !== null) {
-        map[Number(o.tableNo)] = o;
+        const tNo = Number(o.tableNo);
+        if (!map[tNo]) {
+          map[tNo] = o;
+        }
       }
     });
     return map;

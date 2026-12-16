@@ -7,6 +7,21 @@ import { useTenantStore } from './tenant.store';
 // Initial lightweight live window (auto-expands if Today has >150 orders; All Orders loads full history)
 const DEFAULT_LIVE_ORDER_LIMIT: number | null = 150;
 
+const getOrderCreatedMs = (o: any): number => {
+  const raw = o?.createdAt;
+  if (!raw) return 0;
+  if (typeof raw.toMillis === 'function') return raw.toMillis();
+  if (typeof raw.toDate === 'function') return raw.toDate().getTime();
+  if (raw.seconds !== undefined) return raw.seconds * 1000;
+  if (typeof raw === 'number') return raw;
+  if (raw instanceof Date) return raw.getTime();
+  if (typeof raw === 'string') {
+    const parsed = Date.parse(raw);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+  return 0;
+};
+
 export interface ServerOrderStats {
   totalOrdersCount: number;
   totalRevenue: number;
@@ -331,23 +346,14 @@ export const useOrderStore = create<OrderState>((set, get) => ({
             snapshot.forEach(d => locOrders.push({ ...d.data(), id: d.id, locationName: loc.name } as any));
             branchOrdersMap[loc.id] = locOrders;
 
-            const getMs = (o: any): number => {
-              const raw = o?.createdAt;
-              if (!raw) return 0;
-              if (raw.seconds !== undefined) return raw.seconds * 1000;
-              if (typeof raw === 'number') return raw;
-              if (typeof raw.toMillis === 'function') return raw.toMillis();
-              const parsed = Date.parse(raw);
-              return Number.isNaN(parsed) ? 0 : parsed;
-            };
-            const allMerged = Object.values(branchOrdersMap).flat().sort((a: any, b: any) => getMs(b) - getMs(a));
+            const allMerged = Object.values(branchOrdersMap).flat().sort((a: any, b: any) => getOrderCreatedMs(b) - getOrderCreatedMs(a));
             set({ orders: allMerged, isLoading: false });
 
             // Safety net: if this branch hit the numeric limit and its oldest loaded doc is still from today, auto-expand so Today never truncates
             if (orderLimit && orderLimit > 0 && locOrders.length >= orderLimit) {
               const todayStart = new Date();
               todayStart.setHours(0, 0, 0, 0);
-              const oldestMs = getMs(locOrders[locOrders.length - 1]);
+              const oldestMs = getOrderCreatedMs(locOrders[locOrders.length - 1]);
               if (oldestMs >= todayStart.getTime() && get().currentLimit === orderLimit) {
                 const expandedLimit = orderLimit + 150;
                 set({ currentLimit: expandedLimit });
@@ -387,31 +393,53 @@ export const useOrderStore = create<OrderState>((set, get) => ({
     }
 
     const locObj = locations.find(l => l.id === targetLocId);
+    const branchOrdersCol = collection(db, 'tenants', tenant.id, 'locations', targetLocId, 'orders');
     const queryConstraints: any[] = [orderBy('createdAt', 'desc')];
     if (orderLimit && orderLimit > 0) {
       queryConstraints.push(limit(orderLimit));
     }
 
-    const q = query(
-      collection(db, 'tenants', tenant.id, 'locations', targetLocId, 'orders'),
-      ...queryConstraints
-    );
+    const q = query(branchOrdersCol, ...queryConstraints);
 
-    const unsubscribe = onSnapshot(
+    let recentDocs: Order[] = [];
+    let activeRunningDocs: Order[] = [];
+    let recentLoaded = false;
+
+    const emitMergedBranchOrders = () => {
+      if (!recentLoaded) return;
+      const byId = new Map<string, Order>();
+      for (const o of recentDocs) {
+        if (o?.id) byId.set(o.id, o);
+      }
+      // Guarantee active RUNNING tables never drop out even if >150 newer orders are created
+      for (const ro of activeRunningDocs) {
+        if (!ro?.id) continue;
+        const existing = byId.get(ro.id);
+        const existingStatus = String(existing?.status || '').toUpperCase();
+        if (!existing || existingStatus === 'RUNNING') {
+          byId.set(ro.id, ro);
+        }
+      }
+      const merged = Array.from(byId.values()).sort((a, b) => getOrderCreatedMs(b) - getOrderCreatedMs(a));
+      set({ orders: merged, isLoading: false });
+    };
+
+    const unsubscribeRecent = onSnapshot(
       q,
       (snapshot) => {
-        const orders: Order[] = [];
-        snapshot.forEach((doc) => {
-          orders.push({ ...doc.data(), id: doc.id, locationName: locObj?.name } as any);
+        const nextRecent: Order[] = [];
+        snapshot.forEach((docSnap) => {
+          nextRecent.push({ ...docSnap.data(), id: docSnap.id, locationName: locObj?.name } as any);
         });
-        set({ orders, isLoading: false });
+        recentDocs = nextRecent;
+        recentLoaded = true;
+        emitMergedBranchOrders();
 
         // Safety net: if today's orders fill the numeric limit, auto-expand so Today never truncates
-        if (orderLimit && orderLimit > 0 && orders.length >= orderLimit) {
+        if (orderLimit && orderLimit > 0 && nextRecent.length >= orderLimit) {
           const todayStart = new Date();
           todayStart.setHours(0, 0, 0, 0);
-          const raw = (orders[orders.length - 1] as any)?.createdAt;
-          const oldestMs = raw?.seconds !== undefined ? raw.seconds * 1000 : (typeof raw === 'number' ? raw : (typeof raw?.toMillis === 'function' ? raw.toMillis() : (Date.parse(raw) || 0)));
+          const oldestMs = getOrderCreatedMs(nextRecent[nextRecent.length - 1]);
           if (oldestMs >= todayStart.getTime() && get().currentLimit === orderLimit) {
             const expandedLimit = orderLimit + 150;
             set({ currentLimit: expandedLimit });
@@ -425,7 +453,30 @@ export const useOrderStore = create<OrderState>((set, get) => ({
       }
     );
 
-    activeOrdersUnsub = unsubscribe;
+    // Companion live query for active RUNNING tables when a numeric limit is used
+    let unsubscribeRunning: (() => void) | null = null;
+    if (orderLimit && orderLimit > 0) {
+      const qRunning = query(branchOrdersCol, where('status', 'in', ['RUNNING', 'running']));
+      unsubscribeRunning = onSnapshot(
+        qRunning,
+        (snapshot) => {
+          const nextRunning: Order[] = [];
+          snapshot.forEach((docSnap) => {
+            nextRunning.push({ ...docSnap.data(), id: docSnap.id, locationName: locObj?.name } as any);
+          });
+          activeRunningDocs = nextRunning;
+          emitMergedBranchOrders();
+        },
+        (err) => {
+          console.warn('Error watching active running tables:', err);
+        }
+      );
+    }
+
+    activeOrdersUnsub = () => {
+      unsubscribeRecent();
+      if (unsubscribeRunning) unsubscribeRunning();
+    };
 
     return () => {
       orderSubscribersCount--;

@@ -77,19 +77,35 @@ export const useTableStore = create<TableState>((set) => ({
       (snapshot) => {
         const tables: Table[] = [];
         const syncedCarts: Record<number, any[]> = {};
+        const clearedTablesMeta: Record<number, { isAvailable: boolean; updatedMs: number }> = {};
+
+        const getUpdatedMs = (raw: any): number => {
+          if (!raw) return 0;
+          if (typeof raw.toMillis === 'function') return raw.toMillis();
+          if (typeof raw.toDate === 'function') return raw.toDate().getTime();
+          if (raw.seconds !== undefined) return raw.seconds * 1000;
+          if (typeof raw === 'number') return raw;
+          const parsed = Date.parse(raw);
+          return Number.isNaN(parsed) ? 0 : parsed;
+        };
 
         snapshot.forEach((doc) => {
           const data = doc.data() as Table;
           tables.push({ ...data, id: doc.id });
-          syncedCarts[data.tableNo] = (data as any).cartItems || [];
+          const remoteCart = (data as any).cartItems || [];
+          syncedCarts[data.tableNo] = remoteCart;
+          clearedTablesMeta[data.tableNo] = {
+            isAvailable: data.status === 'available' && remoteCart.length === 0,
+            updatedMs: getUpdatedMs((data as any).updatedAt),
+          };
         });
 
         set({ tables, isLoading: false });
 
-        // Synchronize remote table carts into useCartStore for real-time multi-device occupancy
+        // Synchronize remote table carts into useCartStore for real-time multi-device occupancy & cleared-table cleanup
         try {
           const { useCartStore } = require('./cart.store');
-          useCartStore.getState().syncRemoteCarts(syncedCarts);
+          useCartStore.getState().syncRemoteCarts(syncedCarts, clearedTablesMeta);
         } catch (e) {
           console.warn("Could not sync remote carts into cart store:", e);
         }

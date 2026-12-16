@@ -389,12 +389,12 @@ export const settleTableOrderAction = async ({
   }
 
   try {
-    let existingRunningOrder = providedRunningOrder || null;
-    if (!existingRunningOrder && tableNo !== 0) {
-      existingRunningOrder = useOrderStore.getState().orders.find(
-        (o: any) => Number(o.tableNo) === Number(tableNo) && (o.status === 'RUNNING' || o.status === 'running')
-      ) || null;
-    }
+    const tableRunningOrders = tableNo !== 0
+      ? useOrderStore.getState().orders.filter(
+          (o: any) => Number(o.tableNo) === Number(tableNo) && (o.status === 'RUNNING' || o.status === 'running')
+        )
+      : [];
+    let existingRunningOrder = providedRunningOrder || tableRunningOrders[0] || null;
 
     const billNo =
       printedBillNo ||
@@ -419,6 +419,11 @@ export const settleTableOrderAction = async ({
       actorRole: user?.role || undefined,
       timestamp: nowIso,
     };
+
+    const duplicateRunningOrders = tableRunningOrders.filter(
+      (o: any) => o?.id && o.id !== existingRunningOrder?.id
+    );
+    const duplicateIds = new Set(duplicateRunningOrders.map((d: any) => d.id));
 
     let orderPromise: Promise<any>;
     if (existingRunningOrder && existingRunningOrder.id) {
@@ -471,6 +476,46 @@ export const settleTableOrderAction = async ({
       }, tenantId, locationId || undefined);
     }
 
+    // Close any orphaned duplicate RUNNING docs on this table so they never leak back to the next customer
+    const dupCleanupPromises = duplicateRunningOrders.map((dup: any) =>
+      DBServices.updateOrder(dup.id, {
+        items: [],
+        totalAmount: 0,
+        subtotal: 0,
+        status: 'CANCELLED',
+        cancelReason: `Superseded on settlement of Bill #${billNo}`,
+        billPrinted: false,
+        billNo: null,
+      }, tenantId, dup.locationId || locationId || undefined).catch(() => {})
+    );
+
+    // Optimistically update local orderStore BEFORE clearing the cart so clearCart never cancels the settled order
+    if (existingRunningOrder?.id || duplicateIds.size > 0) {
+      useOrderStore.setState((state) => ({
+        orders: state.orders.map((o: any) => {
+          if (existingRunningOrder?.id && o.id === existingRunningOrder.id) {
+            return {
+              ...o,
+              status: 'COMPLETED',
+              paymentStatus: 'PAID',
+              billNo,
+              orderNumber: billNo,
+              items: cleanedItems,
+              totalAmount: cartTotal,
+              subtotal,
+              tax: totalTax,
+              discount: discountAmount,
+              billRequested: false,
+            };
+          }
+          if (duplicateIds.has(o.id)) {
+            return { ...o, status: 'CANCELLED', items: [] };
+          }
+          return o;
+        }),
+      }));
+    }
+
     const tablePromise = tableNo !== 0
       ? DBServices.updateTableStatusByNo(tableNo, 'available', tenantId, locationId || undefined)
       : Promise.resolve();
@@ -517,7 +562,7 @@ export const settleTableOrderAction = async ({
       dispatchPrints();
     }
 
-    await Promise.all([orderPromise, tablePromise]);
+    await Promise.all([orderPromise, tablePromise, ...dupCleanupPromises]);
 
     useToastStore.getState().showToast({
       type: 'success',
@@ -528,7 +573,7 @@ export const settleTableOrderAction = async ({
       duration: 3500,
     });
 
-    useCartStore.getState().clearCart(tableNo);
+    useCartStore.getState().clearCart(tableNo, { cancelRunning: false });
     return { success: true, billNo };
   } catch (e: any) {
     toast.error(e.message || 'Settlement failed', 'Checkout Error');

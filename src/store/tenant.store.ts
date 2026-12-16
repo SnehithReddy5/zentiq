@@ -156,8 +156,17 @@ export const useTenantStore = create<TenantState>()(
         });
       },
       setActiveLocationId: (activeLocationId) => {
+        const prevLocId = get().activeLocationId;
         const activeLoc = get().locations.find(l => l.id === activeLocationId) || null;
         const effective = computeEffectiveFeatures(get().tenantFeatures, activeLoc);
+
+        // Clear local draft carts when switching between two branches so items never leak across branches
+        if (prevLocId && activeLocationId && prevLocId !== activeLocationId) {
+          try {
+            const { useCartStore } = require('./cart.store');
+            useCartStore.getState().resetLocalCarts();
+          } catch (_) {}
+        }
 
         let updatedAccountMap = get().lastLocationByAccount;
         try {

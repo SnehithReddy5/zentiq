@@ -112,6 +112,13 @@ const shouldIgnoreFirestoreUpdate = (tableNo: number, windowMs: number = 5000): 
   return Date.now() - lastWrite < windowMs;
 };
 
+export const wasTableClearedRemotely = (tableNo: number, remoteUpdatedMs: number): boolean => {
+  const lastWrite = lastLocalWriteTime[tableNo] || 0;
+  if (lastWrite === 0) return true;
+  if (remoteUpdatedMs > lastWrite) return true;
+  return Date.now() - lastWrite >= 5000;
+};
+
 const flushSyncCartNow = (tableNo: number, items: CartItem[], resetBillPrinted: boolean = false) => {
   if (tableNo === 0) return;
   if (syncTimeouts[tableNo]) {
@@ -313,17 +320,28 @@ const syncRunningOrderToFirestore = (
   }
 };
 
+export interface ClearCartOptions {
+  cancelRunning?: boolean;
+  skipRemote?: boolean;
+}
+
+export interface RemoteTableClearMeta {
+  isAvailable: boolean;
+  updatedMs: number;
+}
+
 interface CartState {
   carts: Record<number, CartItem[]>;
   setCarts: (carts: Record<number, CartItem[]>) => void;
-  syncRemoteCarts: (remoteCarts: Record<number, CartItem[]>) => void;
+  syncRemoteCarts: (remoteCarts: Record<number, CartItem[]>, clearedTablesMeta?: Record<number, RemoteTableClearMeta>) => void;
   syncRunningOrderItems: (tableNo: number, confirmedItems: CartItem[]) => void;
   addItem: (tableNo: number, item: Omit<OrderItem, 'id' | 'orderId'>) => void;
   removeItem: (tableNo: number, itemId: string, variantId?: string | null, customizationKey?: string | null, auditContext?: CartMutationAuditContext) => void;
   updateQuantity: (tableNo: number, itemId: string, qty: number, variantId?: string | null, customizationKey?: string | null, auditContext?: CartMutationAuditContext) => void;
   updateNote: (tableNo: number, itemId: string, note: string, variantId?: string | null, customizationKey?: string | null) => void;
   markAsSent: (tableNo: number) => void;
-  clearCart: (tableNo: number) => void;
+  discardDraftItems: (tableNo: number) => void;
+  clearCart: (tableNo: number, options?: ClearCartOptions) => void;
   getCart: (tableNo: number) => CartItem[];
   resetLocalCarts: () => void;
 }
@@ -363,7 +381,7 @@ export const useCartStore = create<CartState>()(
           set({ carts: updatedCarts });
         }
       },
-      syncRemoteCarts: (remoteCarts) => {
+      syncRemoteCarts: (remoteCarts, clearedTablesMeta) => {
         const currentCarts = get().carts;
         const updatedCarts = { ...currentCarts };
         let hasChanges = false;
@@ -382,9 +400,29 @@ export const useCartStore = create<CartState>()(
 
         Object.keys(remoteCarts).forEach((tableKey) => {
           const tableNo = Number(tableKey);
+          const rawIncoming = remoteCarts[tableNo] || [];
+          const current = consolidateCartItems(currentCarts[tableNo] || []);
+          const meta = clearedTablesMeta?.[tableNo];
+          const runningItemsForTable = runningOrdersByTable[tableNo] || [];
+
+          // If another device settled/freed this table AFTER our last local write, always force-clear stale items
+          if (
+            meta?.isAvailable &&
+            rawIncoming.length === 0 &&
+            current.length > 0 &&
+            runningItemsForTable.length === 0 &&
+            wasTableClearedRemotely(tableNo, meta.updatedMs || 0)
+          ) {
+            if (syncTimeouts[tableNo]) {
+              clearTimeout(syncTimeouts[tableNo]);
+              delete syncTimeouts[tableNo];
+            }
+            updatedCarts[tableNo] = [];
+            hasChanges = true;
+            return;
+          }
+
           if (!shouldIgnoreFirestoreUpdate(tableNo)) {
-            const rawIncoming = remoteCarts[tableNo] || [];
-            const current = consolidateCartItems(currentCarts[tableNo] || []);
             if (rawIncoming.length === 0 && current.length === 0) return;
 
             const existingSentMap = new Map<string, number>();
@@ -392,7 +430,6 @@ export const useCartStore = create<CartState>()(
               existingSentMap.set(getCartItemKey(c), Number(c.sentQty || 0));
             }
             const runningSentMap = new Map<string, number>();
-            const runningItemsForTable = runningOrdersByTable[tableNo] || [];
             for (const r of runningItemsForTable) {
               const k = getCartItemKey(r);
               runningSentMap.set(k, (runningSentMap.get(k) || 0) + Number(r.sentQty ?? 0));
@@ -788,7 +825,25 @@ export const useCartStore = create<CartState>()(
         // Persist all items with sentQty = qty to Firestore running order & local orderStore
         syncRunningOrderToFirestore(tableNo, newItems);
       },
-      clearCart: (tableNo) => {
+      discardDraftItems: (tableNo) => {
+        recordLocalWrite(tableNo);
+        const currentCarts = get().carts;
+        const tableCart = consolidateCartItems(currentCarts[tableNo] || []);
+        const confirmedOnly = tableCart
+          .filter(i => Number(i.sentQty || 0) > 0)
+          .map(i => ({ ...i, qty: Number(i.sentQty) }));
+        set({
+          carts: {
+            ...currentCarts,
+            [tableNo]: confirmedOnly,
+          }
+        });
+        flushSyncCartNow(tableNo, confirmedOnly, true);
+        syncRunningOrderToFirestore(tableNo, confirmedOnly);
+      },
+      clearCart: (tableNo, options) => {
+        const cancelRunning = options?.cancelRunning !== false;
+        const skipRemote = options?.skipRemote === true;
         recordLocalWrite(tableNo);
         const currentCarts = get().carts;
         set({
@@ -801,41 +856,44 @@ export const useCartStore = create<CartState>()(
           clearTimeout(syncTimeouts[tableNo]);
           delete syncTimeouts[tableNo];
         }
+        if (skipRemote) return;
+
         const tenantId = useTenantStore.getState().tenant?.id;
         const locationId = useTenantStore.getState().activeLocationId;
 
         // 1. Clear remote draft cart in Firestore
-        DBServices.updateCart(tableNo, [], tenantId, locationId || undefined).catch(err => 
+        DBServices.updateCart(tableNo, [], tenantId, locationId || undefined).catch(err =>
           console.error("Failed to sync clearCart to Firestore:", err)
         );
 
-        // 2. If tableNo !== 0, cancel all running orders for this table and reset table to available
+        // 2. If tableNo !== 0, reset table to available (and only cancel running orders when explicitly requested)
         if (tableNo !== 0) {
           try {
             const { useOrderStore } = require('./order.store');
             const { useTableStore } = require('./table.store');
 
-            // Cancel all running orders for this table
-            const currentOrders = useOrderStore.getState().orders;
-            const runningOrders = currentOrders.filter(
-              (o: any) => (o.status === 'RUNNING' || o.status === 'running') && Number(o.tableNo) === Number(tableNo)
-            );
+            if (cancelRunning) {
+              const currentOrders = useOrderStore.getState().orders;
+              const runningOrders = currentOrders.filter(
+                (o: any) => (o.status === 'RUNNING' || o.status === 'running') && Number(o.tableNo) === Number(tableNo)
+              );
 
-            for (const ro of runningOrders) {
-              if (ro && ro.id) {
-                DBServices.updateOrderStatus(ro.id, 'CANCELLED', tenantId, ro.locationId || locationId || undefined).catch((err: any) =>
-                  console.warn('Failed to cancel running order on clearCart:', err)
-                );
+              for (const ro of runningOrders) {
+                if (ro && ro.id) {
+                  DBServices.updateOrderStatus(ro.id, 'CANCELLED', tenantId, ro.locationId || locationId || undefined).catch((err: any) =>
+                    console.warn('Failed to cancel running order on clearCart:', err)
+                  );
+                }
               }
-            }
 
-            if (runningOrders.length > 0) {
-              const runningIds = new Set(runningOrders.map((ro: any) => ro.id));
-              useOrderStore.setState({
-                orders: currentOrders.map((o: any) =>
-                  runningIds.has(o.id) ? { ...o, status: 'CANCELLED' } : o
-                )
-              });
+              if (runningOrders.length > 0) {
+                const runningIds = new Set(runningOrders.map((ro: any) => ro.id));
+                useOrderStore.setState({
+                  orders: currentOrders.map((o: any) =>
+                    runningIds.has(o.id) ? { ...o, status: 'CANCELLED' } : o
+                  )
+                });
+              }
             }
 
             // Reset table to available in local store & Firestore
