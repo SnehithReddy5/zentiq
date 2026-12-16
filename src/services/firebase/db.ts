@@ -856,7 +856,17 @@ export const DBServices = {
           fetchFromCol(collection(db, 'tenants', tenantId, 'locations', loc.id, 'orders'), loc.name).catch(() => [])
         )
       );
-      return perLoc.flat();
+      const getMs = (o: any): number => {
+        const raw = o?.createdAt;
+        if (!raw) return 0;
+        if (typeof raw.toMillis === 'function') return raw.toMillis();
+        if (typeof raw.toDate === 'function') return raw.toDate().getTime();
+        if (raw.seconds !== undefined) return raw.seconds * 1000;
+        if (typeof raw === 'number') return raw;
+        const parsed = Date.parse(raw);
+        return Number.isNaN(parsed) ? 0 : parsed;
+      };
+      return perLoc.flat().sort((a, b) => getMs(b) - getMs(a));
     }
 
     if (locationId && locationId !== 'ALL') {

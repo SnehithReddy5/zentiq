@@ -47,6 +47,7 @@ import { ESCPOSService } from '../../services/printer/escpos.service';
 import { DBServices } from '../../services/firebase/db';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { OrderSummaryDownloadModal } from './OrderSummaryDownloadModal';
+import { OrderDateRangeModal, SelectedDateRange } from './OrderDateRangeModal';
 import { OrderAuditLogModal, buildOrderAuditEntries } from './OrderAuditLogModal';
 import { Order } from '../../types/order.types';
 import { isAdminRole } from '../../utils/rbac';
@@ -248,8 +249,9 @@ const OrderCard = React.memo(({
 
 
 interface OrdersSummaryDashboardProps {
-  timeScope: 'TODAY' | 'ALL';
-  setTimeScope: (scope: 'TODAY' | 'ALL') => void;
+  timeScope: 'TODAY' | 'ALL' | 'CUSTOM';
+  setTimeScope: (scope: 'TODAY' | 'ALL' | 'CUSTOM') => void;
+  customRangeLabel?: string | null;
   isSummaryExpanded: boolean;
   setIsSummaryExpanded: (val: boolean) => void;
   summaryTab: 'OVERVIEW' | 'PAYMENTS' | 'ITEMS';
@@ -263,6 +265,7 @@ interface OrdersSummaryDashboardProps {
 const OrdersSummaryDashboard = React.memo(({
   timeScope,
   setTimeScope,
+  customRangeLabel,
   isSummaryExpanded,
   setIsSummaryExpanded,
   summaryTab,
@@ -272,19 +275,26 @@ const OrdersSummaryDashboard = React.memo(({
   isDark,
   onOpenItemFrequencyModal
 }: OrdersSummaryDashboardProps) => {
-  const activeRevenue = timeScope === 'TODAY' ? stats.todayRevenue : stats.totalRevenue;
-  const activeDiscount = timeScope === 'TODAY' ? (stats.todayDiscount || 0) : (stats.totalDiscount || 0);
+  const isTodayScope = timeScope === 'TODAY';
+  const isCustomScope = timeScope === 'CUSTOM';
+  const activeRevenue = isTodayScope ? stats.todayRevenue : isCustomScope ? stats.customRevenue : stats.totalRevenue;
+  const activeDiscount = isTodayScope ? (stats.todayDiscount || 0) : isCustomScope ? (stats.customDiscount || 0) : (stats.totalDiscount || 0);
   const activeNetRevenue = Math.max(0, activeRevenue - activeDiscount);
-  const activeCount = timeScope === 'TODAY' ? stats.todayOrdersCount : stats.totalOrdersCount;
-  const activeDineIn = timeScope === 'TODAY' ? stats.todayDineInCount : stats.dineInCount;
-  const activePickup = timeScope === 'TODAY' ? stats.todayPickupCount : stats.pickupCount;
-  const activeTakeaway = timeScope === 'TODAY' ? stats.todayTakeawayCount : stats.takeawayCount;
-  const activeCounter = timeScope === 'TODAY' ? (stats.todayCounterCount || 0) : (stats.counterCount || 0);
-  const activeOnline = timeScope === 'TODAY' ? (stats.todayOnlineCount || 0) : (stats.onlineCount || 0);
-  const activeAvg = timeScope === 'TODAY' ? stats.todayAvgOrder : stats.averageOrderValue;
-  const activeCancelled = timeScope === 'TODAY' ? (stats.todayCancelledCount || 0) : (stats.cancelledCount || 0);
-  const activePayments = timeScope === 'TODAY' ? stats.paymentsToday : stats.paymentsAll;
-  const activeItems = timeScope === 'TODAY' ? stats.itemFrequencyToday : stats.itemFrequencyAll;
+  const activeCount = isTodayScope ? stats.todayOrdersCount : isCustomScope ? stats.customOrdersCount : stats.totalOrdersCount;
+  const activeDineIn = isTodayScope ? stats.todayDineInCount : isCustomScope ? stats.customDineInCount : stats.dineInCount;
+  const activePickup = isTodayScope ? stats.todayPickupCount : isCustomScope ? stats.customPickupCount : stats.pickupCount;
+  const activeTakeaway = isTodayScope ? stats.todayTakeawayCount : isCustomScope ? stats.customTakeawayCount : stats.takeawayCount;
+  const activeCounter = isTodayScope ? (stats.todayCounterCount || 0) : isCustomScope ? (stats.customCounterCount || 0) : (stats.counterCount || 0);
+  const activeOnline = isTodayScope ? (stats.todayOnlineCount || 0) : isCustomScope ? (stats.customOnlineCount || 0) : (stats.onlineCount || 0);
+  const activeAvg = isTodayScope ? stats.todayAvgOrder : isCustomScope ? stats.customAvgOrder : stats.averageOrderValue;
+  const activeCancelled = isTodayScope ? (stats.todayCancelledCount || 0) : isCustomScope ? (stats.customCancelledCount || 0) : (stats.cancelledCount || 0);
+  const activePayments = isTodayScope ? stats.paymentsToday : isCustomScope ? stats.paymentsCustom : stats.paymentsAll;
+  const activeItems = isTodayScope ? stats.itemFrequencyToday : isCustomScope ? stats.itemFrequencyCustom : stats.itemFrequencyAll;
+  const activeHighestAmt = isTodayScope ? stats.todayHighestAmount : isCustomScope ? stats.customHighestAmount : stats.highestOrderAmount;
+  const activeHighestKOT = isTodayScope ? stats.todayHighestKOT : isCustomScope ? stats.customHighestKOT : stats.highestOrderKOT;
+  const activeLowestAmt = isTodayScope ? stats.todayLowestAmount : isCustomScope ? stats.customLowestAmount : stats.lowestOrderAmount;
+  const scopeDotClass = isTodayScope ? 'bg-emerald-500' : isCustomScope ? 'bg-amber-500' : 'bg-indigo-500';
+  const rangeDisplay = customRangeLabel || 'Date Range';
 
   const formatBreakdownLong = () => {
     const parts: string[] = [];
@@ -315,9 +325,9 @@ const OrdersSummaryDashboard = React.memo(({
           <View className="flex-row items-center justify-between py-0.5">
             <View className="flex-row items-center flex-1 mr-2 flex-wrap gap-x-2 gap-y-1">
               <View className={`flex-row items-center px-2.5 py-1 rounded-xl border ${isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-                <View className={`w-2 h-2 rounded-full mr-1.5 ${timeScope === 'TODAY' ? 'bg-emerald-500' : 'bg-indigo-500'}`} />
+                <View className={`w-2 h-2 rounded-full mr-1.5 ${scopeDotClass}`} />
                 <Text className={`text-xs font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                  {timeScope === 'TODAY' ? "Today's Revenue" : "All-Time Revenue"}: ₹{activeRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  {isTodayScope ? "Today's Revenue" : isCustomScope ? `${rangeDisplay} Revenue` : "All-Time Revenue"}: ₹{activeRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                 </Text>
                 <Text className={`text-[11px] ml-1.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                   ({activeCount} orders{activeCancelled > 0 ? `, ${activeCancelled} cancelled` : ''})
@@ -338,9 +348,9 @@ const OrdersSummaryDashboard = React.memo(({
             <View className={`flex-row items-center justify-between pb-3 border-b ${isDark ? 'border-slate-800/80' : 'border-slate-200'}`}>
               <View className="flex-1 mr-2">
                 <View className="flex-row items-center mb-0.5">
-                  <View className={`w-2 h-2 rounded-full mr-1.5 ${timeScope === 'TODAY' ? 'bg-emerald-500 animate-pulse' : 'bg-indigo-500'}`} />
+                  <View className={`w-2 h-2 rounded-full mr-1.5 ${isTodayScope ? 'bg-emerald-500 animate-pulse' : scopeDotClass}`} />
                   <Text className={`text-[10px] font-black uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                    {timeScope === 'TODAY' ? "Today's Orders Summary" : "All-Time Orders Summary"}
+                    {isTodayScope ? "Today's Orders Summary" : isCustomScope ? `Date Range Summary (${rangeDisplay})` : "All-Time Orders Summary"}
                   </Text>
                 </View>
                 <Text className="text-2xl font-black text-emerald-500" numberOfLines={1}>
@@ -403,22 +413,22 @@ const OrdersSummaryDashboard = React.memo(({
                 <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-slate-950/80 border-slate-800/80' : 'bg-slate-50 border-slate-200'}`}>
                   <View className="flex-row items-center justify-between">
                     <Text className={`text-[10px] font-bold uppercase ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      {timeScope === 'TODAY' ? "Today's Orders" : "Total Orders"}
+                      {isTodayScope ? "Today's Orders" : isCustomScope ? "Range Orders" : "Total Orders"}
                     </Text>
-                    {timeScope === 'TODAY' ? <Clock size={13} color="#10B981" /> : <Receipt size={13} color="#6366F1" />}
+                    {isTodayScope ? <Clock size={13} color="#10B981" /> : isCustomScope ? <Calendar size={13} color="#F59E0B" /> : <Receipt size={13} color="#6366F1" />}
                   </View>
-                  <Text className={`${timeScope === 'TODAY' ? 'text-emerald-500' : (isDark ? 'text-white' : 'text-slate-900')} font-black text-base mt-1`} numberOfLines={1}>
+                  <Text className={`${isTodayScope ? 'text-emerald-500' : isCustomScope ? 'text-amber-500' : (isDark ? 'text-white' : 'text-slate-900')} font-black text-base mt-1`} numberOfLines={1}>
                     {activeCount} <Text className={`text-xs font-normal ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{formatBreakdownShort()}</Text>
                   </Text>
                   <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                    ₹{activeRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })} {timeScope === 'TODAY' ? 'today' : 'all-time'}
+                    ₹{activeRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })} {isTodayScope ? 'today' : isCustomScope ? 'in range' : 'all-time'}
                   </Text>
                 </View>
 
                 <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-slate-950/80 border-slate-800/80' : 'bg-slate-50 border-slate-200'}`}>
                   <View className="flex-row items-center justify-between">
                     <Text className={`text-[10px] font-bold uppercase ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      {timeScope === 'TODAY' ? "Today's Revenue" : "Total Revenue"}
+                      {isTodayScope ? "Today's Revenue" : isCustomScope ? "Range Revenue" : "Total Revenue"}
                     </Text>
                     <TrendingUp size={13} color="#10B981" />
                   </View>
@@ -441,7 +451,7 @@ const OrdersSummaryDashboard = React.memo(({
                     ₹{activeDiscount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                   </Text>
                   <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                    {timeScope === 'TODAY' ? "Discounts given today" : "Total discounts given"}
+                    {isTodayScope ? "Discounts given today" : isCustomScope ? "Discounts in range" : "Total discounts given"}
                   </Text>
                 </View>
 
@@ -454,29 +464,29 @@ const OrdersSummaryDashboard = React.memo(({
                     ₹{activeAvg.toFixed(0)}
                   </Text>
                   <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                    {timeScope === 'TODAY' ? "Today's avg bill" : "Historical avg"}
+                    {isTodayScope ? "Today's avg bill" : isCustomScope ? "Range avg bill" : "Historical avg"}
                   </Text>
                 </View>
 
                 <View className={`border p-2.5 rounded-2xl flex-1 min-w-[130px] ${isDark ? 'bg-emerald-950/30 border-emerald-500/40' : 'bg-emerald-50 border-emerald-300'}`}>
                   <View className="flex-row items-center justify-between">
                     <Text className="text-emerald-500 text-[10px] font-black uppercase tracking-wide">
-                      {timeScope === 'TODAY' ? "Today's Peak (🟢)" : "All-Time Peak (🟢)"}
+                      {isTodayScope ? "Today's Peak (🟢)" : isCustomScope ? "Range Peak (🟢)" : "All-Time Peak (🟢)"}
                     </Text>
                     <TrendingUp size={13} color="#10B981" />
                   </View>
                   <View className="flex-row items-baseline gap-1 mt-1">
                     <Text className={`font-black text-base ${isDark ? 'text-emerald-300' : 'text-emerald-700'}`} numberOfLines={1}>
-                      ₹{(timeScope === 'TODAY' ? stats.todayHighestAmount : stats.highestOrderAmount).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                      ₹{activeHighestAmt.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                     </Text>
-                    {((timeScope === 'TODAY' ? stats.todayHighestKOT : stats.highestOrderKOT) !== 'None') && (
+                    {(activeHighestKOT !== 'None') && (
                       <Text className="text-emerald-500 text-[10px] font-bold" numberOfLines={1}>
-                        {timeScope === 'TODAY' ? stats.todayHighestKOT : stats.highestOrderKOT}
+                        {activeHighestKOT}
                       </Text>
                     )}
                   </View>
                   <Text className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                    Min: ₹{(timeScope === 'TODAY' ? stats.todayLowestAmount : stats.lowestOrderAmount).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    Min: ₹{activeLowestAmt.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                   </Text>
                 </View>
               </View>
@@ -710,8 +720,12 @@ export const RunningOrdersScreen = () => {
   const [search, setSearch] = useState('');
   const [selectedOrderTypeFilter, setSelectedOrderTypeFilter] = useState<'ALL' | 'DINE_IN' | 'COUNTER' | 'PICKUP' | 'TAKEAWAY' | 'ONLINE_AGGREGATOR'>('ALL');
 
-  // Single Master Scope for both Summary Dashboard & Order List: 'TODAY' vs 'ALL'
-  const [timeScope, setTimeScope] = useState<'TODAY' | 'ALL'>('TODAY');
+  // Single Master Scope for both Summary Dashboard & Order List: 'TODAY' vs 'ALL' vs 'CUSTOM'
+  const [timeScope, setTimeScope] = useState<'TODAY' | 'ALL' | 'CUSTOM'>('TODAY');
+  const [customDateRange, setCustomDateRange] = useState<SelectedDateRange | null>(null);
+  const [isDateRangeModalOpen, setIsDateRangeModalOpen] = useState(false);
+  const [rangeRawOrders, setRangeRawOrders] = useState<Order[]>([]);
+  const [isLoadingRange, setIsLoadingRange] = useState(false);
   const LAZY_PAGE_SIZE = 150;
   const [visibleCount, setVisibleCount] = useState<number>(LAZY_PAGE_SIZE);
   const [summaryTab, setSummaryTab] = useState<'OVERVIEW' | 'PAYMENTS' | 'ITEMS'>('OVERVIEW');
@@ -752,7 +766,7 @@ export const RunningOrdersScreen = () => {
   useEffect(() => {
     if (!tenant?.id) return;
     const unsub = subscribeToOrders(selectedLocationId, timeScope === 'ALL' ? null : undefined);
-    if (timeScope !== 'ALL') {
+    if (timeScope === 'TODAY') {
       void fetchTotalOrdersCount(selectedLocationId, true);
     }
     return () => unsub();
@@ -766,127 +780,9 @@ export const RunningOrdersScreen = () => {
     }
   }, [timeScope, selectedLocationId, tenant?.id, currentLimit, loadAllOrders]);
 
-  // Base filtered orders list (by location, search query, and order type filter)
-  const baseFilteredOrders = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const cleanQ = q.replace(/^#/, '').trim();
-
-    return orders.filter(o => {
-      // 1. Status Filter: In Orders History, ALWAYS show settled/completed AND CANCELLED orders
-      // (cancelled orders are displayed in the list, excluded from financial/count calculations).
-      // Exclude active RUNNING / unsettled orders.
-      const status = String(o.status || '').toUpperCase();
-      if (status !== 'CANCELLED') {
-        if (status === 'RUNNING' || o.billRequested === true) {
-          return false;
-        }
-        const isSettledOrCompleted =
-          status === 'COMPLETED' ||
-          status === 'SETTLED' ||
-          String(o.paymentStatus || '').toUpperCase() === 'PAID';
-        if (!isSettledOrCompleted) {
-          return false;
-        }
-      }
-
-      // Order type filter
-      const oType = String(o.orderType || '').toUpperCase().trim();
-      const isOnline = oType.includes('ONLINE') || oType.includes('ZOMATO') || oType.includes('SWIGGY');
-      const isCounter = oType === 'COUNTER' || oType === 'QUICK_SALE' || oType === 'QUICK' || oType === 'DIRECT' || (o as any).isDirect === true || (!oType && Number(o.tableNo) === 0);
-      const isPickup = oType === 'PICKUP' || oType === 'PICK_UP';
-      const isTakeaway = oType === 'TAKEAWAY' || oType === 'TAKE_AWAY';
-      const isDineIn = (oType === 'DINE_IN' || Number(o.tableNo) > 0) && !isPickup && !isTakeaway && !isOnline && !isCounter;
-
-      if (selectedOrderTypeFilter === 'DINE_IN' && !isDineIn) {
-        return false;
-      }
-      if (selectedOrderTypeFilter === 'COUNTER' && !isCounter) {
-        return false;
-      }
-      if (selectedOrderTypeFilter === 'PICKUP' && !isPickup) {
-        return false;
-      }
-      if (selectedOrderTypeFilter === 'TAKEAWAY' && !isTakeaway) {
-        return false;
-      }
-      if (selectedOrderTypeFilter === 'ONLINE_AGGREGATOR' && !isOnline) {
-        return false;
-      }
-
-      // If search query is empty, match all
-      if (!q) return true;
-
-      // 1. Bill #, Order #, KOT #, and ID
-      const billNo = String(o.orderNumber || '');
-      const kotNo = String(o.kotNo || '');
-      const id = String(o.id || '').toLowerCase();
-      if (
-        billNo.includes(cleanQ) ||
-        `#${billNo}`.includes(q) ||
-        kotNo.includes(cleanQ) ||
-        `kot-${kotNo}`.includes(q) ||
-        `kot ${kotNo}`.includes(q) ||
-        `#${kotNo}`.includes(q) ||
-        id.includes(q)
-      ) {
-        return true;
-      }
-
-      // 2. Table #
-      const tableNo = String(o.tableNo || '');
-      if (
-        (o.tableNo && tableNo === cleanQ) ||
-        `table ${tableNo}`.toLowerCase().includes(q) ||
-        `tbl ${tableNo}`.toLowerCase().includes(q) ||
-        `t${tableNo}`.toLowerCase().includes(q)
-      ) {
-        return true;
-      }
-
-      // 3. Captain / Cashier name
-      if (o.captainName && o.captainName.toLowerCase().includes(q)) {
-        return true;
-      }
-
-      // 4. Food items ordered (item name, variant name)
-      if (o.items && Array.isArray(o.items)) {
-        const hasItem = o.items.some((it: any) => {
-          const name = String(it.itemName || (it as any).name || '').toLowerCase();
-          const variant = String(it.variantName || '').toLowerCase();
-          return name.includes(q) || variant.includes(q);
-        });
-        if (hasItem) return true;
-      }
-
-      // 5. Payment method
-      if (o.paymentMethod && String(o.paymentMethod).toLowerCase().includes(q)) {
-        return true;
-      }
-      if (o.payments && Array.isArray(o.payments)) {
-        const hasPayment = o.payments.some((p: any) => String(p.method || '').toLowerCase().includes(q));
-        if (hasPayment) return true;
-      }
-
-      // 6. Branch / Location
-      if (o.locationName && o.locationName.toLowerCase().includes(q)) {
-        return true;
-      }
-
-      return false;
-    });
-  }, [orders, search, selectedOrderTypeFilter]);
-
-  // Pre-calculate start and end of Today in ms once (updates automatically across midnight)
-  const todayDateKey = new Date().toDateString();
-  const { startOfTodayMs, endOfTodayMs } = useMemo(() => {
-    const d = new Date();
-    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    return { startOfTodayMs: start, endOfTodayMs: start + 86400000 };
-  }, [todayDateKey]);
-
   // Fast timestamp helper without allocating Date objects per check
-  const getOrderTimestamp = (o: any): number => {
-    const raw = o.createdAt;
+  const getOrderTimestamp = useCallback((o: any): number => {
+    const raw = o?.createdAt;
     if (!raw) return 0;
     if (typeof raw.toMillis === 'function') return raw.toMillis();
     if (typeof raw.toDate === 'function') return raw.toDate().getTime();
@@ -898,7 +794,144 @@ export const RunningOrdersScreen = () => {
       return isNaN(parsed) ? 0 : parsed;
     }
     return 0;
-  };
+  }, []);
+
+  // Fetch 100% of orders within selected custom date range (supports 1,000+ orders accurately across months)
+  useEffect(() => {
+    if (timeScope !== 'CUSTOM' || !customDateRange || !tenant?.id) return;
+    let cancelled = false;
+    setIsLoadingRange(true);
+
+    DBServices.fetchOrdersByDateRange(
+      tenant.id,
+      selectedLocationId,
+      customDateRange.start,
+      customDateRange.end,
+      locations
+    )
+      .then((fetched) => {
+        if (!cancelled) {
+          setRangeRawOrders(fetched);
+        }
+      })
+      .catch((err) => {
+        console.warn('Date range fetch failed, falling back to loaded orders:', err);
+        if (!cancelled) {
+          const startMs = customDateRange.start.getTime();
+          const endMs = customDateRange.end.getTime();
+          setRangeRawOrders(orders.filter(o => {
+            const t = getOrderTimestamp(o);
+            return t >= startMs && t <= endMs;
+          }));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingRange(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [timeScope, customDateRange, selectedLocationId, tenant?.id, locations.length, getOrderTimestamp]);
+
+  // Shared status, order type, and search predicate for ALL scopes ('TODAY', 'ALL', 'CUSTOM')
+  const matchesOrderFilters = useCallback((o: any): boolean => {
+    // 1. Status Filter: In Orders History, ALWAYS show settled/completed AND CANCELLED orders
+    // (cancelled orders are displayed in the list, excluded from financial/count calculations).
+    // Exclude active RUNNING / unsettled orders.
+    const status = String(o.status || '').toUpperCase();
+    if (status !== 'CANCELLED') {
+      if (status === 'RUNNING' || o.billRequested === true) {
+        return false;
+      }
+      const isSettledOrCompleted =
+        status === 'COMPLETED' ||
+        status === 'SETTLED' ||
+        String(o.paymentStatus || '').toUpperCase() === 'PAID';
+      if (!isSettledOrCompleted) {
+        return false;
+      }
+    }
+
+    // Order type filter
+    const oType = String(o.orderType || '').toUpperCase().trim();
+    const isOnline = oType.includes('ONLINE') || oType.includes('ZOMATO') || oType.includes('SWIGGY');
+    const isCounter = oType === 'COUNTER' || oType === 'QUICK_SALE' || oType === 'QUICK' || oType === 'DIRECT' || (o as any).isDirect === true || (!oType && Number(o.tableNo) === 0);
+    const isPickup = oType === 'PICKUP' || oType === 'PICK_UP';
+    const isTakeaway = oType === 'TAKEAWAY' || oType === 'TAKE_AWAY';
+    const isDineIn = (oType === 'DINE_IN' || Number(o.tableNo) > 0) && !isPickup && !isTakeaway && !isOnline && !isCounter;
+
+    if (selectedOrderTypeFilter === 'DINE_IN' && !isDineIn) return false;
+    if (selectedOrderTypeFilter === 'COUNTER' && !isCounter) return false;
+    if (selectedOrderTypeFilter === 'PICKUP' && !isPickup) return false;
+    if (selectedOrderTypeFilter === 'TAKEAWAY' && !isTakeaway) return false;
+    if (selectedOrderTypeFilter === 'ONLINE_AGGREGATOR' && !isOnline) return false;
+
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    const cleanQ = q.replace(/^#/, '').trim();
+
+    const billNo = String(o.orderNumber || '');
+    const kotNo = String(o.kotNo || '');
+    const id = String(o.id || '').toLowerCase();
+    if (
+      billNo.includes(cleanQ) ||
+      `#${billNo}`.includes(q) ||
+      kotNo.includes(cleanQ) ||
+      `kot-${kotNo}`.includes(q) ||
+      `kot ${kotNo}`.includes(q) ||
+      `#${kotNo}`.includes(q) ||
+      id.includes(q)
+    ) {
+      return true;
+    }
+
+    const tableNumStr = String(o.tableNo || '');
+    if (
+      (o.tableNo && tableNumStr === cleanQ) ||
+      `table ${tableNumStr}`.toLowerCase().includes(q) ||
+      `tbl ${tableNumStr}`.toLowerCase().includes(q) ||
+      `t${tableNumStr}`.toLowerCase().includes(q)
+    ) {
+      return true;
+    }
+
+    if (o.captainName && o.captainName.toLowerCase().includes(q)) return true;
+
+    if (o.items && Array.isArray(o.items)) {
+      const hasItem = o.items.some((it: any) => {
+        const name = String(it.itemName || (it as any).name || '').toLowerCase();
+        const variant = String(it.variantName || '').toLowerCase();
+        return name.includes(q) || variant.includes(q);
+      });
+      if (hasItem) return true;
+    }
+
+    if (o.paymentMethod && String(o.paymentMethod).toLowerCase().includes(q)) return true;
+    if (o.payments && Array.isArray(o.payments)) {
+      const hasPayment = o.payments.some((p: any) => String(p.method || '').toLowerCase().includes(q));
+      if (hasPayment) return true;
+    }
+
+    if (o.locationName && o.locationName.toLowerCase().includes(q)) return true;
+
+    return false;
+  }, [search, selectedOrderTypeFilter]);
+
+  // Base filtered orders list (for All Orders / Today live orders)
+  const baseFilteredOrders = useMemo(() => {
+    return orders.filter(matchesOrderFilters);
+  }, [orders, matchesOrderFilters]);
+
+  // Pre-calculate start and end of Today in ms once (updates automatically across midnight)
+  const todayDateKey = new Date().toDateString();
+  const { startOfTodayMs, endOfTodayMs } = useMemo(() => {
+    const d = new Date();
+    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    return { startOfTodayMs: start, endOfTodayMs: start + 86400000 };
+  }, [todayDateKey]);
 
   // Pre-filter today's orders using numeric timestamp comparisons
   const todayOrders = useMemo(() => {
@@ -906,17 +939,44 @@ export const RunningOrdersScreen = () => {
       const t = getOrderTimestamp(o);
       return t >= startOfTodayMs && t < endOfTodayMs;
     });
-  }, [baseFilteredOrders, startOfTodayMs, endOfTodayMs]);
+  }, [baseFilteredOrders, startOfTodayMs, endOfTodayMs, getOrderTimestamp]);
 
-  // Orders list filtered for active scope: O(1) switch; rendered lazily 150 at a time for smooth scrolling
+  // Custom date range orders: combines Firestore range fetch + live updates inside [startMs, endMs]
+  const customRangeFilteredOrders = useMemo(() => {
+    if (timeScope !== 'CUSTOM' || !customDateRange) return [];
+    const startMs = customDateRange.start.getTime();
+    const endMs = customDateRange.end.getTime();
+    const mergedById = new Map<string, Order>();
+
+    for (const o of rangeRawOrders) {
+      const t = getOrderTimestamp(o);
+      if (t >= startMs && t <= endMs && o?.id) {
+        mergedById.set(o.id, o);
+      }
+    }
+    for (const o of orders) {
+      const t = getOrderTimestamp(o);
+      if (t >= startMs && t <= endMs && o?.id) {
+        mergedById.set(o.id, o);
+      }
+    }
+
+    return Array.from(mergedById.values())
+      .filter(matchesOrderFilters)
+      .sort((a, b) => getOrderTimestamp(b) - getOrderTimestamp(a));
+  }, [timeScope, customDateRange, rangeRawOrders, orders, matchesOrderFilters, getOrderTimestamp]);
+
+  // Orders list filtered for active scope: rendered lazily 150 at a time for smooth scrolling
   const filteredOrders = useMemo(() => {
-    return timeScope === 'TODAY' ? todayOrders : baseFilteredOrders;
-  }, [timeScope, todayOrders, baseFilteredOrders]);
+    if (timeScope === 'TODAY') return todayOrders;
+    if (timeScope === 'CUSTOM') return customRangeFilteredOrders;
+    return baseFilteredOrders;
+  }, [timeScope, todayOrders, customRangeFilteredOrders, baseFilteredOrders]);
 
-  // Reset lazy-loading page window when scope, branch, type filter, or search changes
+  // Reset lazy-loading page window when scope, date range, branch, type filter, or search changes
   useEffect(() => {
     setVisibleCount(LAZY_PAGE_SIZE);
-  }, [timeScope, selectedLocationId, selectedOrderTypeFilter, search]);
+  }, [timeScope, customDateRange, selectedLocationId, selectedOrderTypeFilter, search]);
 
   const displayedOrders = useMemo(() => {
     return filteredOrders.slice(0, visibleCount);
@@ -926,24 +986,9 @@ export const RunningOrdersScreen = () => {
     setVisibleCount(prev => (prev < filteredOrders.length ? prev + LAZY_PAGE_SIZE : prev));
   }, [filteredOrders.length]);
 
-  // Rich KPIs & Analytics Calculations (pre-calculated once, independent of timeScope toggle)
+  // Rich KPIs & Analytics Calculations (calculated upfront over 100% of orders in active scope)
   const stats = useMemo(() => {
-    // Filter out CANCELLED orders from all financial metrics and successful counts
     const isCancelled = (o: any) => String(o.status || '').toUpperCase() === 'CANCELLED';
-    const validBaseOrders = baseFilteredOrders.filter(o => !isCancelled(o));
-    const validTodayOrders = todayOrders.filter(o => !isCancelled(o));
-    const cancelledCount = baseFilteredOrders.length - validBaseOrders.length;
-    const todayCancelledCount = todayOrders.length - validTodayOrders.length;
-
-    const totalOrdersCount = validBaseOrders.length;
-    const totalDiscount = validBaseOrders.reduce((sum, o) => sum + (Number(o.discount) || 0), 0);
-    const totalRevenue = validBaseOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0) + (Number(o.discount) || 0), 0);
-    const averageOrderValue = totalOrdersCount > 0 ? totalRevenue / totalOrdersCount : 0;
-
-    const todayOrdersCount = validTodayOrders.length;
-    const todayDiscount = validTodayOrders.reduce((sum, o) => sum + (Number(o.discount) || 0), 0);
-    const todayRevenue = validTodayOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0) + (Number(o.discount) || 0), 0);
-    const todayAvgOrder = todayOrdersCount > 0 ? todayRevenue / todayOrdersCount : 0;
 
     const getOrderCategory = (o: any): 'DINE_IN' | 'PICKUP' | 'TAKEAWAY' | 'COUNTER' | 'ONLINE' => {
       const type = String(o?.orderType || '').toUpperCase().trim();
@@ -955,38 +1000,6 @@ export const RunningOrdersScreen = () => {
       return 'DINE_IN';
     };
 
-    const countCategories = (orderList: any[]) => {
-      let dineIn = 0;
-      let pickup = 0;
-      let takeaway = 0;
-      let counter = 0;
-      let online = 0;
-      orderList.forEach(o => {
-        const cat = getOrderCategory(o);
-        if (cat === 'DINE_IN') dineIn++;
-        else if (cat === 'PICKUP') pickup++;
-        else if (cat === 'TAKEAWAY') takeaway++;
-        else if (cat === 'COUNTER') counter++;
-        else if (cat === 'ONLINE') online++;
-      });
-      return { dineIn, pickup, takeaway, counter, online };
-    };
-
-    const todayBreakdown = countCategories(validTodayOrders);
-    const allBreakdown = countCategories(validBaseOrders);
-
-    const todayDineInCount = todayBreakdown.dineIn;
-    const todayPickupCount = todayBreakdown.pickup;
-    const todayTakeawayCount = todayBreakdown.takeaway;
-    const todayCounterCount = todayBreakdown.counter;
-    const todayOnlineCount = todayBreakdown.online;
-
-    const dineInCount = allBreakdown.dineIn;
-    const pickupCount = allBreakdown.pickup;
-    const takeawayCount = allBreakdown.takeaway;
-    const counterCount = allBreakdown.counter;
-    const onlineCount = allBreakdown.online;
-
     const emptyPayments = {
       cash: { amount: 0, count: 0, percent: 0 },
       upi: { amount: 0, count: 0, percent: 0 },
@@ -996,103 +1009,6 @@ export const RunningOrdersScreen = () => {
       totalCollected: 0
     };
 
-    if (!isReady) {
-      return {
-        totalOrdersCount,
-        totalRevenue,
-        totalDiscount,
-        averageOrderValue,
-        todayOrders,
-        todayOrdersCount,
-        todayRevenue,
-        todayDiscount,
-        todayAvgOrder,
-        cancelledCount,
-        todayCancelledCount,
-        todayDineInCount,
-        todayPickupCount,
-        todayTakeawayCount,
-        todayCounterCount,
-        highestOrderAmount: 0,
-        highestOrderId: '',
-        highestOrderKOT: 'None',
-        lowestOrderAmount: 0,
-        lowestOrderId: '',
-        lowestOrderKOT: 'None',
-        todayHighestAmount: 0,
-        todayHighestId: '',
-        todayHighestKOT: 'None',
-        todayLowestAmount: 0,
-        todayLowestId: '',
-        todayLowestKOT: 'None',
-        dineInCount,
-        pickupCount,
-        takeawayCount,
-        counterCount,
-        onlineCount,
-        todayOnlineCount,
-        paymentsAll: emptyPayments,
-        paymentsToday: emptyPayments,
-        itemFrequencyAll: [],
-        itemFrequencyToday: []
-      };
-    }
-
-    // Peak & Min for All-time
-    let highestOrderAmount = -Infinity;
-    let highestOrderId = '';
-    let highestOrderKOT = 'None';
-    let lowestOrderAmount = Infinity;
-    let lowestOrderId = '';
-    let lowestOrderKOT = 'None';
-
-    if (validBaseOrders.length > 0) {
-      validBaseOrders.forEach(o => {
-        const amt = Number(o.totalAmount) || 0;
-        if (amt > highestOrderAmount) {
-          highestOrderAmount = amt;
-          highestOrderId = o.id;
-          highestOrderKOT = o.orderNumber ? `#${o.orderNumber}` : (o.kotNo ? `KOT #${o.kotNo}` : `#${o.id.slice(0, 5)}`);
-        }
-        if (amt < lowestOrderAmount) {
-          lowestOrderAmount = amt;
-          lowestOrderId = o.id;
-          lowestOrderKOT = o.orderNumber ? `#${o.orderNumber}` : (o.kotNo ? `KOT #${o.kotNo}` : `#${o.id.slice(0, 5)}`);
-        }
-      });
-    } else {
-      highestOrderAmount = 0;
-      lowestOrderAmount = 0;
-    }
-
-    // Peak & Min for Today
-    let todayHighestAmount = -Infinity;
-    let todayHighestId = '';
-    let todayHighestKOT = 'None';
-    let todayLowestAmount = Infinity;
-    let todayLowestId = '';
-    let todayLowestKOT = 'None';
-
-    if (validTodayOrders.length > 0) {
-      validTodayOrders.forEach(o => {
-        const amt = Number(o.totalAmount) || 0;
-        if (amt > todayHighestAmount) {
-          todayHighestAmount = amt;
-          todayHighestId = o.id;
-          todayHighestKOT = o.orderNumber ? `#${o.orderNumber}` : (o.kotNo ? `KOT #${o.kotNo}` : `#${o.id.slice(0, 5)}`);
-        }
-        if (amt < todayLowestAmount) {
-          todayLowestAmount = amt;
-          todayLowestId = o.id;
-          todayLowestKOT = o.orderNumber ? `#${o.orderNumber}` : (o.kotNo ? `KOT #${o.kotNo}` : `#${o.id.slice(0, 5)}`);
-        }
-      });
-    } else {
-      todayHighestAmount = 0;
-      todayLowestAmount = 0;
-    }
-
-    // Payment collection breakdown calculation
     const calcPaymentBreakdown = (list: Order[]) => {
       let cashTotal = 0;
       let cashCount = 0;
@@ -1117,13 +1033,13 @@ export const RunningOrdersScreen = () => {
           o.payments.forEach(p => {
             const m = String(p.method || 'CASH').toUpperCase();
             const pAmt = Number(p.amount) || 0;
-            if (m === 'CASH') {
+            if (m.includes('CASH')) {
               cashTotal += pAmt;
               cashCount += 1;
-            } else if (m === 'UPI') {
+            } else if (m.includes('UPI')) {
               upiTotal += pAmt;
               upiCount += 1;
-            } else if (m === 'CARD') {
+            } else if (m.includes('CARD')) {
               cardTotal += pAmt;
               cardCount += 1;
             } else {
@@ -1133,13 +1049,13 @@ export const RunningOrdersScreen = () => {
           });
         } else {
           const m = String(o.paymentMethod || 'CASH').toUpperCase();
-          if (m === 'CASH') {
+          if (m.includes('CASH')) {
             cashTotal += amt;
             cashCount += 1;
-          } else if (m === 'UPI') {
+          } else if (m.includes('UPI')) {
             upiTotal += amt;
             upiCount += 1;
-          } else if (m === 'CARD') {
+          } else if (m.includes('CARD')) {
             cardTotal += amt;
             cardCount += 1;
           } else {
@@ -1161,7 +1077,6 @@ export const RunningOrdersScreen = () => {
       };
     };
 
-    // Item sales frequency calculation
     const calcItemFrequency = (list: Order[]) => {
       const map: Record<string, {
         itemName: string;
@@ -1198,51 +1113,145 @@ export const RunningOrdersScreen = () => {
       return Object.values(map).sort((a, b) => b.qty - a.qty);
     };
 
-    const paymentsAll = calcPaymentBreakdown(validBaseOrders);
-    const paymentsToday = calcPaymentBreakdown(validTodayOrders);
+    const computeScopeMetrics = (scopeOrders: Order[]) => {
+      const valid = scopeOrders.filter(o => !isCancelled(o));
+      const cancelled = scopeOrders.length - valid.length;
+      const count = valid.length;
+      const discount = valid.reduce((sum, o) => sum + (Number(o.discount) || 0), 0);
+      const revenue = valid.reduce((sum, o) => sum + (Number(o.totalAmount) || 0) + (Number(o.discount) || 0), 0);
+      const avg = count > 0 ? revenue / count : 0;
 
-    const itemFrequencyAll = calcItemFrequency(validBaseOrders);
-    const itemFrequencyToday = calcItemFrequency(validTodayOrders);
+      let dineIn = 0;
+      let pickup = 0;
+      let takeaway = 0;
+      let counter = 0;
+      let online = 0;
+      let highestAmount = -Infinity;
+      let highestId = '';
+      let highestKOT = 'None';
+      let lowestAmount = Infinity;
+      let lowestId = '';
+      let lowestKOT = 'None';
+
+      if (isReady && valid.length > 0) {
+        valid.forEach(o => {
+          const cat = getOrderCategory(o);
+          if (cat === 'DINE_IN') dineIn++;
+          else if (cat === 'PICKUP') pickup++;
+          else if (cat === 'TAKEAWAY') takeaway++;
+          else if (cat === 'COUNTER') counter++;
+          else if (cat === 'ONLINE') online++;
+
+          const amt = Number(o.totalAmount) || 0;
+          const kotLabel = o.orderNumber ? `#${o.orderNumber}` : (o.kotNo ? `KOT #${o.kotNo}` : `#${o.id.slice(0, 5)}`);
+          if (amt > highestAmount) {
+            highestAmount = amt;
+            highestId = o.id;
+            highestKOT = kotLabel;
+          }
+          if (amt < lowestAmount) {
+            lowestAmount = amt;
+            lowestId = o.id;
+            lowestKOT = kotLabel;
+          }
+        });
+      } else if (!isReady && valid.length > 0) {
+        valid.forEach(o => {
+          const cat = getOrderCategory(o);
+          if (cat === 'DINE_IN') dineIn++;
+          else if (cat === 'PICKUP') pickup++;
+          else if (cat === 'TAKEAWAY') takeaway++;
+          else if (cat === 'COUNTER') counter++;
+          else if (cat === 'ONLINE') online++;
+        });
+      }
+
+      return {
+        count,
+        revenue,
+        discount,
+        avg,
+        cancelled,
+        dineIn,
+        pickup,
+        takeaway,
+        counter,
+        online,
+        highestAmount: highestAmount === -Infinity ? 0 : highestAmount,
+        highestId,
+        highestKOT,
+        lowestAmount: lowestAmount === Infinity ? 0 : lowestAmount,
+        lowestId,
+        lowestKOT,
+        payments: isReady ? calcPaymentBreakdown(valid) : emptyPayments,
+        itemFrequency: isReady ? calcItemFrequency(valid) : [],
+      };
+    };
+
+    const allM = computeScopeMetrics(baseFilteredOrders);
+    const todayM = computeScopeMetrics(todayOrders);
+    const customM = computeScopeMetrics(customRangeFilteredOrders);
 
     return {
-      totalOrdersCount,
-      totalRevenue,
-      totalDiscount,
-      averageOrderValue,
+      totalOrdersCount: allM.count,
+      totalRevenue: allM.revenue,
+      totalDiscount: allM.discount,
+      averageOrderValue: allM.avg,
+      cancelledCount: allM.cancelled,
+      dineInCount: allM.dineIn,
+      pickupCount: allM.pickup,
+      takeawayCount: allM.takeaway,
+      counterCount: allM.counter,
+      onlineCount: allM.online,
+      highestOrderAmount: allM.highestAmount,
+      highestOrderId: allM.highestId,
+      highestOrderKOT: allM.highestKOT,
+      lowestOrderAmount: allM.lowestAmount,
+      lowestOrderId: allM.lowestId,
+      lowestOrderKOT: allM.lowestKOT,
+      paymentsAll: allM.payments,
+      itemFrequencyAll: allM.itemFrequency,
+
       todayOrders,
-      todayOrdersCount,
-      todayRevenue,
-      todayDiscount,
-      todayAvgOrder,
-      cancelledCount,
-      todayCancelledCount,
-      todayDineInCount,
-      todayPickupCount,
-      todayTakeawayCount,
-      todayCounterCount,
-      highestOrderAmount: highestOrderAmount === -Infinity ? 0 : highestOrderAmount,
-      highestOrderId,
-      highestOrderKOT,
-      lowestOrderAmount: lowestOrderAmount === Infinity ? 0 : lowestOrderAmount,
-      lowestOrderId,
-      lowestOrderKOT,
-      todayHighestAmount: todayHighestAmount === -Infinity ? 0 : todayHighestAmount,
-      todayHighestId,
-      todayHighestKOT,
-      todayLowestAmount: todayLowestAmount === Infinity ? 0 : todayLowestAmount,
-      todayLowestId,
-      todayLowestKOT,
-      dineInCount,
-      pickupCount,
-      takeawayCount,
-      counterCount,
-      onlineCount,
-      paymentsAll,
-      paymentsToday,
-      itemFrequencyAll,
-      itemFrequencyToday
+      todayOrdersCount: todayM.count,
+      todayRevenue: todayM.revenue,
+      todayDiscount: todayM.discount,
+      todayAvgOrder: todayM.avg,
+      todayCancelledCount: todayM.cancelled,
+      todayDineInCount: todayM.dineIn,
+      todayPickupCount: todayM.pickup,
+      todayTakeawayCount: todayM.takeaway,
+      todayCounterCount: todayM.counter,
+      todayOnlineCount: todayM.online,
+      todayHighestAmount: todayM.highestAmount,
+      todayHighestId: todayM.highestId,
+      todayHighestKOT: todayM.highestKOT,
+      todayLowestAmount: todayM.lowestAmount,
+      todayLowestId: todayM.lowestId,
+      todayLowestKOT: todayM.lowestKOT,
+      paymentsToday: todayM.payments,
+      itemFrequencyToday: todayM.itemFrequency,
+
+      customOrdersCount: customM.count,
+      customRevenue: customM.revenue,
+      customDiscount: customM.discount,
+      customAvgOrder: customM.avg,
+      customCancelledCount: customM.cancelled,
+      customDineInCount: customM.dineIn,
+      customPickupCount: customM.pickup,
+      customTakeawayCount: customM.takeaway,
+      customCounterCount: customM.counter,
+      customOnlineCount: customM.online,
+      customHighestAmount: customM.highestAmount,
+      customHighestId: customM.highestId,
+      customHighestKOT: customM.highestKOT,
+      customLowestAmount: customM.lowestAmount,
+      customLowestId: customM.lowestId,
+      customLowestKOT: customM.lowestKOT,
+      paymentsCustom: customM.payments,
+      itemFrequencyCustom: customM.itemFrequency,
     };
-  }, [baseFilteredOrders, todayOrders, isReady]);
+  }, [baseFilteredOrders, todayOrders, customRangeFilteredOrders, isReady]);
 
   // Reprint Bill handler
   const handleReprintBill = async (order: any) => {
@@ -1421,6 +1430,20 @@ export const RunningOrdersScreen = () => {
             : o
         ),
       }));
+      setRangeRawOrders((prev) =>
+        prev.map((o: any) =>
+          o.id === orderToCancel.id
+            ? {
+              ...o,
+              status: 'CANCELLED',
+              cancelReason: reason.trim(),
+              cancelledBy,
+              cancelledByRole,
+              auditLog: [...(Array.isArray(o.auditLog) ? o.auditLog : []), newCancelEntry],
+            }
+            : o
+        )
+      );
 
       // Free linked table & clear its draft cart without removing the order from history
       if (orderToCancel.tableNo) {
@@ -1481,6 +1504,7 @@ export const RunningOrdersScreen = () => {
     <OrdersSummaryDashboard
       timeScope={timeScope}
       setTimeScope={setTimeScope}
+      customRangeLabel={customDateRange?.label}
       isSummaryExpanded={isSummaryExpanded}
       setIsSummaryExpanded={setIsSummaryExpanded}
       summaryTab={summaryTab}
@@ -1490,11 +1514,11 @@ export const RunningOrdersScreen = () => {
       isDark={isDark}
       onOpenItemFrequencyModal={() => setItemFrequencyModalOpen(true)}
     />
-  ), [timeScope, isSummaryExpanded, summaryTab, stats, isPaymentsEnabled, isDark]);
+  ), [timeScope, customDateRange?.label, isSummaryExpanded, summaryTab, stats, isPaymentsEnabled, isDark]);
 
   const renderOrderItem = useCallback(({ item }: any) => {
-    const activeHighestId = timeScope === 'TODAY' ? stats.todayHighestId : stats.highestOrderId;
-    const activeLowestId = timeScope === 'TODAY' ? stats.todayLowestId : stats.lowestOrderId;
+    const activeHighestId = timeScope === 'TODAY' ? stats.todayHighestId : timeScope === 'CUSTOM' ? stats.customHighestId : stats.highestOrderId;
+    const activeLowestId = timeScope === 'TODAY' ? stats.todayLowestId : timeScope === 'CUSTOM' ? stats.customLowestId : stats.lowestOrderId;
     const isHighest = filteredOrders.length > 1 && item.id === activeHighestId;
     const isLowest = filteredOrders.length > 1 && item.id === activeLowestId && activeHighestId !== activeLowestId;
 
@@ -1508,7 +1532,7 @@ export const RunningOrdersScreen = () => {
         onPress={setSelectedOrder}
       />
     );
-  }, [timeScope, isDark, stats.todayHighestId, stats.highestOrderId, stats.todayLowestId, stats.lowestOrderId, filteredOrders.length, ordersGridColumns]);
+  }, [timeScope, isDark, stats.todayHighestId, stats.customHighestId, stats.highestOrderId, stats.todayLowestId, stats.customLowestId, stats.lowestOrderId, filteredOrders.length, ordersGridColumns]);
 
   return (
     <SafeAreaView className={`flex-1 ${isDark ? 'bg-[#090D1A]' : 'bg-slate-50'}`}>
@@ -1517,7 +1541,9 @@ export const RunningOrdersScreen = () => {
         subtitle={
           timeScope === 'TODAY'
             ? `${stats.todayOrdersCount} Today's Orders${stats.todayCancelledCount > 0 ? ` (${stats.todayCancelledCount} cancelled)` : ''}`
-            : `${stats.totalOrdersCount} Total Orders${stats.cancelledCount > 0 ? ` (${stats.cancelledCount} cancelled)` : ''}`
+            : timeScope === 'CUSTOM'
+              ? `${stats.customOrdersCount} Orders (${customDateRange?.label || 'Custom Range'})${stats.customCancelledCount > 0 ? ` (${stats.customCancelledCount} cancelled)` : ''}`
+              : `${stats.totalOrdersCount} Total Orders${stats.cancelledCount > 0 ? ` (${stats.cancelledCount} cancelled)` : ''}`
         }
         rightElement={
           <TouchableOpacity
@@ -1613,6 +1639,39 @@ export const RunningOrdersScreen = () => {
             </TouchableOpacity>
           </View>
 
+          {/* Date Range Filter Icon Button */}
+          <View className={`flex-row items-center rounded-full border ${
+            timeScope === 'CUSTOM' && customDateRange
+              ? 'bg-amber-600/25 border-amber-500/70'
+              : 'bg-slate-950 border-slate-800'
+          }`}>
+            <TouchableOpacity
+              onPress={() => setIsDateRangeModalOpen(true)}
+              className="px-3 py-1.5 flex-row items-center"
+              accessibilityLabel="Filter Orders by Date Range"
+            >
+              <Filter size={12} color={timeScope === 'CUSTOM' ? '#FBBF24' : '#94A3B8'} />
+              <Text className={`text-xs font-black ml-1.5 ${
+                timeScope === 'CUSTOM' ? 'text-amber-300' : 'text-slate-300'
+              }`}>
+                {timeScope === 'CUSTOM' && customDateRange ? customDateRange.label : 'Date Range'}
+              </Text>
+            </TouchableOpacity>
+            {timeScope === 'CUSTOM' && customDateRange && (
+              <TouchableOpacity
+                onPress={() => {
+                  setCustomDateRange(null);
+                  setTimeScope('TODAY');
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+                className="pr-2.5 pl-0.5 py-1.5"
+                accessibilityLabel="Clear Date Range Filter"
+              >
+                <X size={12} color="#FBBF24" />
+              </TouchableOpacity>
+            )}
+          </View>
+
           {/* Vertical Separator */}
           <View className="h-5 w-[1px] bg-slate-800 mx-0.5" />
 
@@ -1636,11 +1695,15 @@ export const RunningOrdersScreen = () => {
       </View>
 
       {/* Orders List with Analytics Header */}
-      {(isLoading || (timeScope === 'ALL' && currentLimit !== null)) ? (
+      {((timeScope === 'CUSTOM' && isLoadingRange) || (timeScope !== 'CUSTOM' && isLoading) || (timeScope === 'ALL' && currentLimit !== null)) ? (
         <View className="flex-1 justify-center items-center">
           <ActivityIndicator size="large" color="#5D3FD3" />
           <Text className="text-slate-400 text-xs font-medium mt-3">
-            {timeScope === 'ALL' ? 'Loading all orders & exact totals...' : "Loading today's orders..."}
+            {timeScope === 'CUSTOM'
+              ? `Loading orders (${customDateRange?.label || 'Date Range'})...`
+              : timeScope === 'ALL'
+                ? 'Loading all orders & exact totals...'
+                : "Loading today's orders..."}
           </Text>
         </View>
       ) : (
@@ -2138,6 +2201,22 @@ export const RunningOrdersScreen = () => {
         onClose={() => setAuditLogModalOpen(false)}
       />
 
+      {/* Date Range Filter Modal */}
+      <OrderDateRangeModal
+        visible={isDateRangeModalOpen}
+        isDark={isDark}
+        initialRange={customDateRange}
+        onClose={() => setIsDateRangeModalOpen(false)}
+        onApply={(range) => {
+          setCustomDateRange(range);
+          setTimeScope('CUSTOM');
+        }}
+        onClear={() => {
+          setCustomDateRange(null);
+          setTimeScope('TODAY');
+        }}
+      />
+
       {/* Vasudha Order Summary Excel Download Modal */}
       {isDownloadModalOpen && (
         <OrderSummaryDownloadModal
@@ -2170,7 +2249,11 @@ export const RunningOrdersScreen = () => {
                   <View className="flex-1">
                     <Text className="text-white font-black text-base" numberOfLines={1}>Item Sales Frequency</Text>
                     <Text className="text-slate-400 text-xs" numberOfLines={1}>
-                      {timeScope === 'TODAY' ? "Today's Sold Quantities & Rankings" : "All-Time Sold Quantities & Rankings"}
+                      {timeScope === 'TODAY'
+                        ? "Today's Sold Quantities & Rankings"
+                        : timeScope === 'CUSTOM'
+                          ? `${customDateRange?.label || 'Range'} Sold Quantities & Rankings`
+                          : "All-Time Sold Quantities & Rankings"}
                     </Text>
                   </View>
                 </View>
@@ -2209,10 +2292,24 @@ export const RunningOrdersScreen = () => {
                         All-Time ({stats.itemFrequencyAll.length})
                       </Text>
                     </TouchableOpacity>
+
+                    {customDateRange && (
+                      <TouchableOpacity
+                        onPress={() => setTimeScope('CUSTOM')}
+                        className={`px-3 py-1 rounded-lg flex-row items-center ${timeScope === 'CUSTOM' ? 'bg-amber-600' : 'bg-transparent'
+                          }`}
+                      >
+                        <Calendar size={11} color={timeScope === 'CUSTOM' ? '#FFFFFF' : '#94A3B8'} />
+                        <Text className={`text-xs font-black ml-1.5 ${timeScope === 'CUSTOM' ? 'text-white' : 'text-slate-400'
+                          }`}>
+                          Range ({stats.itemFrequencyCustom.length})
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
 
                   <Text className="text-slate-400 text-xs font-bold">
-                    {(timeScope === 'TODAY' ? stats.itemFrequencyToday : stats.itemFrequencyAll).reduce((sum, it) => sum + it.qty, 0)} portions sold
+                    {(timeScope === 'TODAY' ? stats.itemFrequencyToday : timeScope === 'CUSTOM' ? stats.itemFrequencyCustom : stats.itemFrequencyAll).reduce((sum, it) => sum + it.qty, 0)} portions sold
                   </Text>
                 </View>
 
@@ -2238,7 +2335,11 @@ export const RunningOrdersScreen = () => {
               {/* Items List */}
               <ScrollView className="p-3.5 sm:p-4 max-h-[420px]" showsVerticalScrollIndicator={false}>
                 {(() => {
-                  const currentScopeItems = timeScope === 'TODAY' ? stats.itemFrequencyToday : stats.itemFrequencyAll;
+                  const currentScopeItems = timeScope === 'TODAY'
+                    ? stats.itemFrequencyToday
+                    : timeScope === 'CUSTOM'
+                      ? stats.itemFrequencyCustom
+                      : stats.itemFrequencyAll;
                   const filtered = currentScopeItems.filter(it => {
                     const q = itemSearchQuery.trim().toLowerCase();
                     if (!q) return true;
