@@ -12,7 +12,7 @@ import { VariantSelectionSheet } from './components/VariantSelectionSheet';
 import { ItemCustomizationSheet } from './components/ItemCustomizationSheet';
 import { useThemeStore } from '../../store/theme.store';
 import { useMenuStore } from '../../store/menu.store';
-import { useCartStore, consolidateCartItems } from '../../store/cart.store';
+import { useCartStore, consolidateCartItems, getCartItemKey } from '../../store/cart.store';
 import { useTableStore } from '../../store/table.store';
 import { useOrderStore } from '../../store/order.store';
 import { usePrinterStore } from '../../store/printer.store';
@@ -154,9 +154,24 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
 
   const cartItems = useMemo(() => consolidateCartItems(carts[tableNo] || []), [carts, tableNo]);
 
-  // Differential KOT filtering: Only items with qty > sentQty
+  // Differential KOT filtering: Reconcile against BOTH cartItems.sentQty AND active runningOrder.items
+  // so items already dispatched to kitchen by another staff/admin device NEVER re-print.
+  const runningSentQtyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    if (runningOrder && Array.isArray(runningOrder.items)) {
+      for (const it of runningOrder.items as any[]) {
+        const key = getCartItemKey(it);
+        map.set(key, (map.get(key) || 0) + Number(it.sentQty ?? 0));
+      }
+    }
+    return map;
+  }, [runningOrder]);
+
   const unsentItems = cartItems
-    .map(i => ({ ...i, qty: i.qty - (i.sentQty || 0) }))
+    .map(i => {
+      const effectiveSent = Math.max(Number(i.sentQty || 0), runningSentQtyMap.get(getCartItemKey(i)) || 0);
+      return { ...i, qty: i.qty - effectiveSent };
+    })
     .filter(i => i.qty > 0);
 
   // Keep table cart synchronized only when this table's running order changes
@@ -168,7 +183,6 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
             .map((it: any) => `${it.itemId || it.name}:${it.qty || 1}:${it.sentQty ?? 0}:${it.variantId || ''}:${it.note || ''}`)
             .join('|')}`;
           if (lastSyncedOrderSigRef.current === orderSig) return;
-          lastSyncedOrderSigRef.current = orderSig;
 
           const formatted = runningOrder.items.map((it: any, idx: number) => {
             const rawName = (it.itemName || it.name || '').trim().toLowerCase();
@@ -191,6 +205,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
             };
           });
           useCartStore.getState().syncRunningOrderItems(tableNo, formatted);
+          lastSyncedOrderSigRef.current = orderSig;
           return;
         }
 
@@ -293,8 +308,34 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
       return;
     }
 
-    const itemsToDispatch = [...unsentItems];
+    const { useOrderStore } = require('../../store/order.store');
+    const latestRunning = tableNo !== 0
+      ? useOrderStore.getState().orders.find(
+          (o: any) => (o.status === 'RUNNING' || o.status === 'running') && Number(o.tableNo) === Number(tableNo)
+        )
+      : null;
+    const latestSentMap = new Map<string, number>();
+    if (latestRunning && Array.isArray(latestRunning.items)) {
+      for (const it of latestRunning.items) {
+        const key = getCartItemKey(it);
+        latestSentMap.set(key, (latestSentMap.get(key) || 0) + Number(it.sentQty ?? 0));
+      }
+    }
+
     const cartSnapshot = [...cartItems];
+    const itemsToDispatch = cartSnapshot
+      .map(i => {
+        const effectiveSent = Math.max(Number(i.sentQty || 0), latestSentMap.get(getCartItemKey(i)) || 0);
+        return { ...i, qty: i.qty - effectiveSent };
+      })
+      .filter(i => i.qty > 0);
+
+    if (itemsToDispatch.length === 0) {
+      markAsSent(tableNo);
+      toast.info('All items in this order have already been sent to kitchen.', 'Already Dispatched');
+      return;
+    }
+
     const dispatchSig = `${tableNo}::${itemsToDispatch.map(i => `${i.itemId}:${i.qty}:${i.variantId || ''}`).join('|')}`;
     const nowMs = Date.now();
     if (lastKotDispatchRef.current.sig === dispatchSig && nowMs - lastKotDispatchRef.current.at < 800) {
@@ -317,16 +358,21 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
             if (tableNo !== 0) {
               DBServices.updateTableStatusByNo(tableNo, 'running', tenant?.id, activeLocationId || undefined).catch(() => { });
             }
-            const { useOrderStore } = require('../../store/order.store');
             const existingRunning = useOrderStore.getState().orders.find(
               (o: any) => (o.status === 'RUNNING' || o.status === 'running') && Number(o.tableNo) === Number(tableNo)
             );
+            const sentSnapshot = cartSnapshot.map(i => ({ ...i, sentQty: i.qty }));
+            const nextSubtotal = sentSnapshot.reduce((s, i) => s + i.price * i.qty, 0);
+
             if (existingRunning && existingRunning.id) {
               await DBServices.updateOrder(
                 existingRunning.id,
                 {
                   kotNo,
                   status: 'RUNNING',
+                  items: sentSnapshot,
+                  subtotal: nextSubtotal,
+                  totalAmount: nextSubtotal,
                   billPrinted: false,
                   billNo: null,
                   auditLog: arrayUnion({
@@ -355,19 +401,19 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({ isDirectHome = false }) 
                 captainName: user?.name || 'Staff',
                 status: 'RUNNING',
                 paymentStatus: 'UNPAID',
-                items: cartSnapshot.map(i => ({ ...i, sentQty: i.qty })),
+                items: sentSnapshot,
                 auditLog: [
                   {
                     action: 'CREATED',
-                    message: `Order created & KOT #${kotNo} sent (${cartSnapshot.reduce((s, i) => s + i.qty, 0)} items)`,
+                    message: `Order created & KOT #${kotNo} sent (${sentSnapshot.reduce((s, i) => s + i.qty, 0)} items)`,
                     actorName: user?.name || 'Staff',
                     actorRole: user?.role || undefined,
                     timestamp: nowIso,
                   },
                 ],
-                subtotal: cartSnapshot.reduce((s, i) => s + i.price * i.qty, 0),
+                subtotal: nextSubtotal,
                 tax: 0,
-                totalAmount: cartSnapshot.reduce((s, i) => s + i.price * i.qty, 0),
+                totalAmount: nextSubtotal,
                 createdAt: new Date(),
               }, tenant?.id, activeLocationId || undefined);
             }

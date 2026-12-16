@@ -14,6 +14,8 @@ export interface CartMutationAuditContext {
   stage?: 'PRE_PRINT' | 'POST_PRINT';
 }
 
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 export const getCartItemKey = (item: {
   itemId?: string;
   variantId?: string | null;
@@ -24,8 +26,16 @@ export const getCartItemKey = (item: {
   customizationKey?: string;
 }): string => {
   const variant = (item.variantId || item.variantName || 'base').trim().toLowerCase();
+  const variantLabel = (item.variantName || '').trim().toLowerCase();
   const rawName = (item.itemName || (item as any).name || '').trim();
-  const cleanName = rawName.replace(new RegExp(`\\s*\\(${variant}\\)\\s*$`, 'i'), '').trim().toLowerCase();
+  let stripped = rawName;
+  if (variant && variant !== 'base') {
+    stripped = stripped.replace(new RegExp(`\\s*\\(${escapeRegex(variant)}\\)\\s*$`, 'i'), '').trim();
+  }
+  if (variantLabel && variantLabel !== variant) {
+    stripped = stripped.replace(new RegExp(`\\s*\\(${escapeRegex(variantLabel)}\\)\\s*$`, 'i'), '').trim();
+  }
+  const cleanName = stripped.toLowerCase();
   const id = (item.itemId || '').trim();
 
   let optKey = item.customizationKey || '';
@@ -358,13 +368,47 @@ export const useCartStore = create<CartState>()(
         const updatedCarts = { ...currentCarts };
         let hasChanges = false;
 
+        let runningOrdersByTable: Record<number, any[]> = {};
+        try {
+          const { useOrderStore } = require('./order.store');
+          const allOrders = useOrderStore.getState().orders || [];
+          for (const o of allOrders) {
+            if ((o.status === 'RUNNING' || o.status === 'running') && o.tableNo !== undefined && o.tableNo !== null) {
+              const tNo = Number(o.tableNo);
+              if (!runningOrdersByTable[tNo]) runningOrdersByTable[tNo] = o.items || [];
+            }
+          }
+        } catch (_) {}
+
         Object.keys(remoteCarts).forEach((tableKey) => {
           const tableNo = Number(tableKey);
           if (!shouldIgnoreFirestoreUpdate(tableNo)) {
             const rawIncoming = remoteCarts[tableNo] || [];
-            const current = currentCarts[tableNo] || [];
+            const current = consolidateCartItems(currentCarts[tableNo] || []);
             if (rawIncoming.length === 0 && current.length === 0) return;
-            const incoming = consolidateCartItems(rawIncoming);
+
+            const existingSentMap = new Map<string, number>();
+            for (const c of current) {
+              existingSentMap.set(getCartItemKey(c), Number(c.sentQty || 0));
+            }
+            const runningSentMap = new Map<string, number>();
+            const runningItemsForTable = runningOrdersByTable[tableNo] || [];
+            for (const r of runningItemsForTable) {
+              const k = getCartItemKey(r);
+              runningSentMap.set(k, (runningSentMap.get(k) || 0) + Number(r.sentQty ?? 0));
+            }
+
+            // Never let a stale table.cartItems snapshot downgrade confirmed sentQty back to 0
+            const incoming = consolidateCartItems(rawIncoming).map(item => {
+              const key = getCartItemKey(item);
+              const qty = Number(item.qty || 1);
+              const incomingSent = Number(item.sentQty ?? 0);
+              const prevSent = existingSentMap.get(key) || 0;
+              const runSent = runningSentMap.get(key) || 0;
+              const safeSent = Math.min(qty, Math.max(incomingSent, prevSent, runSent));
+              return { ...item, sentQty: safeSent };
+            });
+
             if (!areCartArraysEqual(current, incoming)) {
               updatedCarts[tableNo] = incoming;
               hasChanges = true;
@@ -378,13 +422,13 @@ export const useCartStore = create<CartState>()(
       },
       syncRunningOrderItems: (tableNo, confirmedItems) => {
         if (tableNo === 0) return;
-        if (shouldIgnoreFirestoreUpdate(tableNo)) return;
+        const isLocalEditCooldown = shouldIgnoreFirestoreUpdate(tableNo);
         const currentCarts = get().carts;
         const rawTableCart = currentCarts[tableNo] || [];
 
         // If local cart is currently empty (e.g. freshly opening this table), initialize directly
         if (rawTableCart.length === 0) {
-          if (confirmedItems.length > 0) {
+          if (confirmedItems.length > 0 && !isLocalEditCooldown) {
             set({
               carts: {
                 ...currentCarts,
@@ -410,7 +454,7 @@ export const useCartStore = create<CartState>()(
           if (!item || !item.itemId) continue;
           const key = getCartItemKey(item);
           const confQty = item.qty || 1;
-          const confSentQty = typeof item.sentQty === 'number' ? item.sentQty : confQty;
+          const confSentQty = typeof item.sentQty === 'number' ? item.sentQty : 0;
 
           if (!confirmedMap.has(key)) {
             confirmedMap.set(key, {
@@ -426,30 +470,36 @@ export const useCartStore = create<CartState>()(
         }
 
         // 2. Build merged cart:
-        // Local user edits are authoritative for quantities.
+        // During active local edit cooldown, keep local quantities intact but ALWAYS upgrade sentQty from confirmed runningOrder.
+        // When idle, sync quantities, confirmed sentQty, and items added by other devices (staff/admin/QR).
         const merged: CartItem[] = [];
 
         for (const [key, localItem] of localMap.entries()) {
           const confItem = confirmedMap.get(key);
           if (confItem) {
-            // Keep localItem.qty; preserve sentQty from confItem or localItem
+            const localQty = Number(localItem.qty || 1);
+            const confQty = Number(confItem.qty || 1);
+            const localSent = Number(localItem.sentQty || 0);
+            const confSent = Number(confItem.sentQty ?? 0);
+            const mergedQty = isLocalEditCooldown ? localQty : Math.max(localQty, confQty);
+            const mergedSent = Math.min(mergedQty, Math.max(localSent, confSent));
             merged.push({
               ...confItem,
               ...localItem,
-              qty: localItem.qty,
-              sentQty: typeof confItem.sentQty === 'number' ? confItem.sentQty : (localItem.sentQty || 0),
+              qty: mergedQty,
+              sentQty: mergedSent,
               note: localItem.note || confItem.note || '',
             });
-          } else {
-            // Unconfirmed draft addition not yet in running order
+          } else if (isLocalEditCooldown || Number(localItem.sentQty || 0) === 0) {
+            // Keep unconfirmed draft addition (or any local item during active edit cooldown)
             merged.push({ ...localItem });
           }
         }
 
-        // Only add items from confirmedMap that were added externally (e.g. from customer QR self-order)
-        for (const [key, confItem] of confirmedMap.entries()) {
-          if (!localMap.has(key)) {
-            if ((confItem as any).isQRItem || (confItem as any).source === 'QR') {
+        // Merge items added or sent by another device (staff mobile, admin terminal, or QR self-order)
+        if (!isLocalEditCooldown) {
+          for (const [key, confItem] of confirmedMap.entries()) {
+            if (!localMap.has(key)) {
               merged.push({
                 ...confItem,
                 sentQty: Number(confItem.sentQty ?? 0),

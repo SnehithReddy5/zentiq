@@ -118,12 +118,12 @@ const OrderCard = React.memo(({
       activeOpacity={0.8}
       onPress={() => onPress(item)}
       className={`p-4 rounded-3xl m-1.5 justify-between shadow-sm border ${isRunning && item.billRequested
-          ? 'bg-amber-500/20 border-2 border-amber-400 shadow-lg shadow-amber-500/20'
-          : isHighest
-            ? isDark ? 'bg-slate-900 border-2 border-emerald-500' : 'bg-emerald-50 border-2 border-emerald-500'
-            : isLowest
-              ? isDark ? 'bg-slate-900 border-2 border-rose-500' : 'bg-rose-50 border-2 border-rose-400'
-              : isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+        ? 'bg-amber-500/20 border-2 border-amber-400 shadow-lg shadow-amber-500/20'
+        : isHighest
+          ? isDark ? 'bg-slate-900 border-2 border-emerald-500' : 'bg-emerald-50 border-2 border-emerald-500'
+          : isLowest
+            ? isDark ? 'bg-slate-900 border-2 border-rose-500' : 'bg-rose-50 border-2 border-rose-400'
+            : isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
         }`}
       style={{ flex: 1 / ordersGridColumns }}
     >
@@ -1735,20 +1735,20 @@ export const RunningOrdersScreen = () => {
                 </TouchableOpacity>
 
                 <View className={`px-3 py-1 rounded-full ${selectedOrder.orderType === 'ONLINE_ZOMATO'
-                    ? 'bg-rose-500/20 border border-rose-500/40'
-                    : selectedOrder.orderType === 'ONLINE_SWIGGY'
-                      ? 'bg-orange-500/20 border border-orange-500/40'
-                      : selectedOrder.orderType === 'PICKUP'
-                        ? 'bg-purple-500/20 border border-purple-500/40'
-                        : 'bg-blue-500/20 border border-blue-500/40'
+                  ? 'bg-rose-500/20 border border-rose-500/40'
+                  : selectedOrder.orderType === 'ONLINE_SWIGGY'
+                    ? 'bg-orange-500/20 border border-orange-500/40'
+                    : selectedOrder.orderType === 'PICKUP'
+                      ? 'bg-purple-500/20 border border-purple-500/40'
+                      : 'bg-blue-500/20 border border-blue-500/40'
                   }`}>
                   <Text className={`text-xs font-bold ${selectedOrder.orderType === 'ONLINE_ZOMATO'
-                      ? 'text-rose-300'
-                      : selectedOrder.orderType === 'ONLINE_SWIGGY'
-                        ? 'text-orange-300'
-                        : selectedOrder.orderType === 'PICKUP'
-                          ? 'text-purple-300'
-                          : 'text-blue-300'
+                    ? 'text-rose-300'
+                    : selectedOrder.orderType === 'ONLINE_SWIGGY'
+                      ? 'text-orange-300'
+                      : selectedOrder.orderType === 'PICKUP'
+                        ? 'text-purple-300'
+                        : 'text-blue-300'
                     }`}>
                     {selectedOrder.orderType === 'ONLINE_ZOMATO'
                       ? '🔴 Zomato Online'
@@ -1851,16 +1851,16 @@ export const RunningOrdersScreen = () => {
                   <View className="flex-row items-center shrink-0">
                     <Text className="text-xs text-slate-400 font-medium">Status:</Text>
                     <View className={`ml-1.5 px-2.5 py-0.5 rounded-full border ${String(selectedOrder.status || '').toUpperCase() === 'CANCELLED'
-                        ? 'bg-rose-500/20 border-rose-500/40'
-                        : String(selectedOrder.status || '').toUpperCase() === 'RUNNING'
-                          ? 'bg-amber-500/20 border-amber-500/40'
-                          : 'bg-emerald-500/20 border-emerald-500/30'
+                      ? 'bg-rose-500/20 border-rose-500/40'
+                      : String(selectedOrder.status || '').toUpperCase() === 'RUNNING'
+                        ? 'bg-amber-500/20 border-amber-500/40'
+                        : 'bg-emerald-500/20 border-emerald-500/30'
                       }`}>
                       <Text className={`text-xs font-black uppercase ${String(selectedOrder.status || '').toUpperCase() === 'CANCELLED'
-                          ? 'text-rose-400'
-                          : String(selectedOrder.status || '').toUpperCase() === 'RUNNING'
-                            ? 'text-amber-300'
-                            : 'text-emerald-400'
+                        ? 'text-rose-400'
+                        : String(selectedOrder.status || '').toUpperCase() === 'RUNNING'
+                          ? 'text-amber-300'
+                          : 'text-emerald-400'
                         }`}>
                         {selectedOrder.status || 'COMPLETED'}
                       </Text>

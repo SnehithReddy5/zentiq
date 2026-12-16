@@ -119,7 +119,6 @@ export const CartScreen = () => {
             .map((it: any) => `${it.itemId || it.name}:${it.qty || 1}:${it.sentQty ?? 0}:${it.variantId || ''}:${it.note || ''}`)
             .join('|')}`;
           if (lastCartOrderSigRef.current === orderSig) return;
-          lastCartOrderSigRef.current = orderSig;
 
           const menuItems = useMenuStore.getState().items;
           const formatted = runningOrderForTable.items.map((it: any, idx: number) => {
@@ -143,6 +142,7 @@ export const CartScreen = () => {
             };
           });
           useCartStore.getState().syncRunningOrderItems(tableNo, formatted);
+          lastCartOrderSigRef.current = orderSig;
           return;
         }
 
@@ -230,7 +230,7 @@ export const CartScreen = () => {
         captainName: user?.name || 'Staff',
         status: 'RUNNING',
         paymentStatus: 'UNPAID',
-        items: cartItems.map(i => ({ ...i, itemName: getBaseItemName(i.itemName, i.variantName) })),
+        items: cartItems.map(i => ({ ...i, itemName: getBaseItemName(i.itemName, i.variantName), sentQty: i.qty })),
         subtotal,
         tax: totalTax,
         totalAmount: cartTotal,

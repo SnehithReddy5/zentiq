@@ -68,17 +68,15 @@ export const HamburgerMenu = ({ isVisible, onClose }: HamburgerMenuProps) => {
       <View className="flex-1 flex-row">
         {/* Sidebar */}
         <View
-          className={`w-4/5 max-w-[320px] border-r p-6 justify-between ${
-            isDark ? 'bg-[#090D1A] border-slate-800' : 'bg-white border-slate-200'
-          }`}
+          className={`w-4/5 max-w-[320px] border-r p-6 justify-between ${isDark ? 'bg-[#090D1A] border-slate-800' : 'bg-white border-slate-200'
+            }`}
           style={{ paddingTop: Math.max(insets.top, 24), paddingBottom: Math.max(insets.bottom, 24) }}
         >
           <ScrollView showsVerticalScrollIndicator={false}>
             {/* Header Brand */}
             <View
-              className={`flex-row items-center justify-between pb-6 border-b ${
-                isDark ? 'border-slate-800' : 'border-slate-200'
-              }`}
+              className={`flex-row items-center justify-between pb-6 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'
+                }`}
             >
               <View className="flex-row items-center flex-1 mr-2">
                 <View className="w-10 h-10 rounded-2xl bg-[#5D3FD3] items-center justify-center mr-3 shadow-lg shadow-purple-500/30">
@@ -101,9 +99,8 @@ export const HamburgerMenu = ({ isVisible, onClose }: HamburgerMenuProps) => {
               </View>
               <TouchableOpacity
                 onPress={onClose}
-                className={`p-1.5 rounded-xl border ${
-                  isDark ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-200'
-                }`}
+                className={`p-1.5 rounded-xl border ${isDark ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-200'
+                  }`}
               >
                 <X size={18} color={isDark ? '#94A3B8' : '#64748B'} />
               </TouchableOpacity>
@@ -111,15 +108,13 @@ export const HamburgerMenu = ({ isVisible, onClose }: HamburgerMenuProps) => {
 
             {/* User Role Card */}
             <View
-              className={`p-3.5 rounded-2xl my-4 border ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
-              }`}
+              className={`p-3.5 rounded-2xl my-4 border ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
+                }`}
             >
               <Text className="text-slate-400 text-[10px] uppercase tracking-wider font-bold">Logged In Staff</Text>
               <Text
-                className={`font-bold text-sm mt-0.5 ${
-                  isDark ? 'text-white' : 'text-slate-900'
-                }`}
+                className={`font-bold text-sm mt-0.5 ${isDark ? 'text-white' : 'text-slate-900'
+                  }`}
               >
                 {user?.name || 'Staff'}
               </Text>
@@ -133,9 +128,8 @@ export const HamburgerMenu = ({ isVisible, onClose }: HamburgerMenuProps) => {
             {/* Multi-Branch Active Scope Switcher */}
             {hasMultiBranchAccess && locations.length > 1 && (
               <View
-                className={`p-3 rounded-2xl mb-3 border ${
-                  isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
-                }`}
+                className={`p-3 rounded-2xl mb-3 border ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
+                  }`}
               >
                 <View className="flex-row items-center justify-between mb-2">
                   <Text className="text-slate-400 text-[10px] uppercase tracking-wider font-bold">
@@ -152,20 +146,18 @@ export const HamburgerMenu = ({ isVisible, onClose }: HamburgerMenuProps) => {
                       <TouchableOpacity
                         key={loc.id}
                         onPress={() => setActiveLocationId(loc.id)}
-                        className={`p-2 rounded-xl border flex-row items-center justify-between ${
-                          isSelected
+                        className={`p-2 rounded-xl border flex-row items-center justify-between ${isSelected
                             ? 'bg-[#5D3FD3] border-[#5D3FD3]'
                             : isDark
-                            ? 'bg-slate-950 border-slate-800'
-                            : 'bg-white border-slate-200'
-                        }`}
+                              ? 'bg-slate-950 border-slate-800'
+                              : 'bg-white border-slate-200'
+                          }`}
                       >
                         <View className="flex-row items-center flex-1 mr-2">
                           <MapPin size={12} color={isSelected ? 'white' : '#94A3B8'} />
                           <Text
-                            className={`text-xs font-bold ml-1.5 ${
-                              isSelected ? 'text-white' : isDark ? 'text-slate-300' : 'text-slate-700'
-                            }`}
+                            className={`text-xs font-bold ml-1.5 ${isSelected ? 'text-white' : isDark ? 'text-slate-300' : 'text-slate-700'
+                              }`}
                             numberOfLines={1}
                           >
                             {loc.name}
@@ -182,9 +174,8 @@ export const HamburgerMenu = ({ isVisible, onClose }: HamburgerMenuProps) => {
             {/* Theme Mode Switcher Tile */}
             <TouchableOpacity
               onPress={toggleTheme}
-              className={`flex-row items-center justify-between p-3 rounded-2xl mb-3 border ${
-                isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
-              }`}
+              className={`flex-row items-center justify-between p-3 rounded-2xl mb-3 border ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
+                }`}
             >
               <View className="flex-row items-center">
                 {isDark ? (
@@ -193,22 +184,19 @@ export const HamburgerMenu = ({ isVisible, onClose }: HamburgerMenuProps) => {
                   <Moon size={18} color="#6366F1" />
                 )}
                 <Text
-                  className={`text-sm font-semibold ml-3 ${
-                    isDark ? 'text-slate-200' : 'text-slate-800'
-                  }`}
+                  className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'
+                    }`}
                 >
                   Theme Mode
                 </Text>
               </View>
               <View
-                className={`px-2 py-0.5 rounded-full ${
-                  isDark ? 'bg-amber-500/15' : 'bg-indigo-500/15'
-                }`}
+                className={`px-2 py-0.5 rounded-full ${isDark ? 'bg-amber-500/15' : 'bg-indigo-500/15'
+                  }`}
               >
                 <Text
-                  className={`text-[10px] font-bold ${
-                    isDark ? 'text-amber-400' : 'text-indigo-600'
-                  }`}
+                  className={`text-[10px] font-bold ${isDark ? 'text-amber-400' : 'text-indigo-600'
+                    }`}
                 >
                   {isDark ? '🌙 Dark' : '☀️ Light'}
                 </Text>
@@ -222,9 +210,8 @@ export const HamburgerMenu = ({ isVisible, onClose }: HamburgerMenuProps) => {
                 {features.tablesEnabled && (
                   <TouchableOpacity
                     onPress={() => navigateTo(Routes.HOME)}
-                    className={`flex-row items-center justify-between p-3 rounded-2xl ${
-                      isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
-                    }`}
+                    className={`flex-row items-center justify-between p-3 rounded-2xl ${isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
+                      }`}
                   >
                     <View className="flex-row items-center">
                       <LayoutGrid size={18} color={isDark ? '#818CF8' : '#6366F1'} />
@@ -237,9 +224,8 @@ export const HamburgerMenu = ({ isVisible, onClose }: HamburgerMenuProps) => {
                 {/* Running Orders: Available to All */}
                 <TouchableOpacity
                   onPress={() => navigateTo(Routes.ORDERS)}
-                  className={`flex-row items-center justify-between p-3 rounded-2xl ${
-                    isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
-                  }`}
+                  className={`flex-row items-center justify-between p-3 rounded-2xl ${isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
+                    }`}
                 >
                   <View className="flex-row items-center">
                     <ClipboardList size={18} color={isDark ? '#818CF8' : '#6366F1'} />
@@ -248,134 +234,126 @@ export const HamburgerMenu = ({ isVisible, onClose }: HamburgerMenuProps) => {
                   <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
                 </TouchableOpacity>
 
-              {/* Kitchen Inventory & Store Load */}
-              {isManager && (
-                <TouchableOpacity
-                  onPress={() => navigateTo(Routes.INVENTORY)}
-                  className={`flex-row items-center justify-between p-3 rounded-2xl ${
-                    isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
-                  }`}
-                >
-                  <View className="flex-row items-center">
-                    <Boxes size={18} color="#10B981" />
-                    <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Kitchen Inventory & Stock</Text>
-                  </View>
-                  <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
-                </TouchableOpacity>
-              )}
+                {/* Kitchen Inventory & Store Load */}
+                {isManager && (
+                  <TouchableOpacity
+                    onPress={() => navigateTo(Routes.INVENTORY)}
+                    className={`flex-row items-center justify-between p-3 rounded-2xl ${isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
+                      }`}
+                  >
+                    <View className="flex-row items-center">
+                      <Boxes size={18} color="#10B981" />
+                      <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Kitchen Inventory & Stock</Text>
+                    </View>
+                    <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
+                  </TouchableOpacity>
+                )}
 
-              {/* Central Kitchen Hub: Supplier */}
-              {isManager && (
-                <TouchableOpacity
-                  onPress={() => navigateTo(Routes.CENTRAL_KITCHEN)}
-                  className={`flex-row items-center justify-between p-3 rounded-2xl ${
-                    isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
-                  }`}
-                >
-                  <View className="flex-row items-center">
-                    <ChefHat size={18} color={isDark ? '#818CF8' : '#6366F1'} />
-                    <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Central Kitchen Hub (Supply)</Text>
-                  </View>
-                  <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
-                </TouchableOpacity>
-              )}
+                {/* Central Kitchen Hub: Supplier */}
+                {isManager && (
+                  <TouchableOpacity
+                    onPress={() => navigateTo(Routes.CENTRAL_KITCHEN)}
+                    className={`flex-row items-center justify-between p-3 rounded-2xl ${isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
+                      }`}
+                  >
+                    <View className="flex-row items-center">
+                      <ChefHat size={18} color={isDark ? '#818CF8' : '#6366F1'} />
+                      <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Central Kitchen Hub (Supply)</Text>
+                    </View>
+                    <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
+                  </TouchableOpacity>
+                )}
 
-              {/* Central Kitchen Ordering: Buyer Outlet */}
-              {isManager && (
-                <TouchableOpacity
-                  onPress={() => navigateTo(Routes.CENTRAL_KITCHEN_ORDERING)}
-                  className={`flex-row items-center justify-between p-3 rounded-2xl ${
-                    isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
-                  }`}
-                >
-                  <View className="flex-row items-center">
-                    <Store size={18} color={isDark ? '#38BDF8' : '#0284C7'} />
-                    <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Order from Central Kitchen</Text>
-                  </View>
-                  <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
-                </TouchableOpacity>
-              )}
+                {/* Central Kitchen Ordering: Buyer Outlet */}
+                {isManager && (
+                  <TouchableOpacity
+                    onPress={() => navigateTo(Routes.CENTRAL_KITCHEN_ORDERING)}
+                    className={`flex-row items-center justify-between p-3 rounded-2xl ${isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
+                      }`}
+                  >
+                    <View className="flex-row items-center">
+                      <Store size={18} color={isDark ? '#38BDF8' : '#0284C7'} />
+                      <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Order from Central Kitchen</Text>
+                    </View>
+                    <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
+                  </TouchableOpacity>
+                )}
 
-              {/* Menu Management: Managers and Admins */}
-              {isManager && (
-                <TouchableOpacity
-                  onPress={() => navigateTo(Routes.MENU_MANAGEMENT)}
-                  className={`flex-row items-center justify-between p-3 rounded-2xl ${
-                    isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
-                  }`}
-                >
-                  <View className="flex-row items-center">
-                    <Utensils size={18} color={isDark ? '#818CF8' : '#6366F1'} />
-                    <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Edit Menu & Favorites</Text>
-                  </View>
-                  <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
-                </TouchableOpacity>
-              )}
+                {/* Menu Management: Managers and Admins */}
+                {isManager && (
+                  <TouchableOpacity
+                    onPress={() => navigateTo(Routes.MENU_MANAGEMENT)}
+                    className={`flex-row items-center justify-between p-3 rounded-2xl ${isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
+                      }`}
+                  >
+                    <View className="flex-row items-center">
+                      <Utensils size={18} color={isDark ? '#818CF8' : '#6366F1'} />
+                      <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Edit Menu & Favorites</Text>
+                    </View>
+                    <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
+                  </TouchableOpacity>
+                )}
 
-              {/* Printer Settings: Managers and Admins */}
-              {isManager && (
-                <TouchableOpacity
-                  onPress={() => navigateTo(Routes.SETTINGS)}
-                  className={`flex-row items-center justify-between p-3 rounded-2xl ${
-                    isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
-                  }`}
-                >
-                  <View className="flex-row items-center">
-                    <Printer size={18} color={isDark ? '#818CF8' : '#6366F1'} />
-                    <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Thermal Printers (LAN)</Text>
-                  </View>
-                  <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
-                </TouchableOpacity>
-              )}
+                {/* Printer Settings: Managers and Admins */}
+                {isManager && (
+                  <TouchableOpacity
+                    onPress={() => navigateTo(Routes.SETTINGS)}
+                    className={`flex-row items-center justify-between p-3 rounded-2xl ${isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
+                      }`}
+                  >
+                    <View className="flex-row items-center">
+                      <Printer size={18} color={isDark ? '#818CF8' : '#6366F1'} />
+                      <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Thermal Printers (LAN)</Text>
+                    </View>
+                    <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
+                  </TouchableOpacity>
+                )}
 
-              {/* Staff & User Management: Admin & Manager */}
-              {isManager && (
-                <TouchableOpacity
-                  onPress={() => navigateTo(Routes.USER_MANAGEMENT)}
-                  className={`flex-row items-center justify-between p-3 rounded-2xl ${
-                    isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
-                  }`}
-                >
-                  <View className="flex-row items-center">
-                    <Users size={18} color={isDark ? '#818CF8' : '#6366F1'} />
-                    <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Staff & User Roles</Text>
-                  </View>
-                  <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
-                </TouchableOpacity>
-              )}
+                {/* Staff & User Management: Admin & Manager */}
+                {isManager && (
+                  <TouchableOpacity
+                    onPress={() => navigateTo(Routes.USER_MANAGEMENT)}
+                    className={`flex-row items-center justify-between p-3 rounded-2xl ${isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
+                      }`}
+                  >
+                    <View className="flex-row items-center">
+                      <Users size={18} color={isDark ? '#818CF8' : '#6366F1'} />
+                      <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Staff & User Roles</Text>
+                    </View>
+                    <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
+                  </TouchableOpacity>
+                )}
 
-              {/* Branch Locations: Admin Only */}
-              {isSuperAdmin && (
-                <TouchableOpacity
-                  onPress={() => navigateTo(Routes.LOCATION_MANAGEMENT)}
-                  className={`flex-row items-center justify-between p-3 rounded-2xl ${
-                    isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
-                  }`}
-                >
-                  <View className="flex-row items-center">
-                    <Building size={18} color={isDark ? '#818CF8' : '#6366F1'} />
-                    <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Branch Management</Text>
-                  </View>
-                  <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
-                </TouchableOpacity>
-              )}
+                {/* Branch Locations: Admin Only */}
+                {isSuperAdmin && (
+                  <TouchableOpacity
+                    onPress={() => navigateTo(Routes.LOCATION_MANAGEMENT)}
+                    className={`flex-row items-center justify-between p-3 rounded-2xl ${isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
+                      }`}
+                  >
+                    <View className="flex-row items-center">
+                      <Building size={18} color={isDark ? '#818CF8' : '#6366F1'} />
+                      <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Branch Management</Text>
+                    </View>
+                    <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
+                  </TouchableOpacity>
+                )}
 
-              {/* Store & Payment Settings: Managers and Admins */}
-              {isManager && (
-                <TouchableOpacity
-                  onPress={() => navigateTo(Routes.BUSINESS_PROFILE)}
-                  className={`flex-row items-center justify-between p-3 rounded-2xl ${
-                    isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
-                  }`}
-                >
-                  <View className="flex-row items-center">
-                    <Settings size={18} color={isDark ? '#818CF8' : '#6366F1'} />
-                    <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Store & Payment Settings</Text>
-                  </View>
-                  <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
-                </TouchableOpacity>
-              )}
-            </View>
+                {/* Store & Payment Settings: Managers and Admins */}
+                {isManager && (
+                  <TouchableOpacity
+                    onPress={() => navigateTo(Routes.BUSINESS_PROFILE)}
+                    className={`flex-row items-center justify-between p-3 rounded-2xl ${isDark ? 'active:bg-slate-800' : 'active:bg-slate-100'
+                      }`}
+                  >
+                    <View className="flex-row items-center">
+                      <Settings size={18} color={isDark ? '#818CF8' : '#6366F1'} />
+                      <Text className={`text-sm font-semibold ml-3 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Store & Payment Settings</Text>
+                    </View>
+                    <ChevronRight size={16} color={isDark ? '#64748B' : '#94A3B8'} />
+                  </TouchableOpacity>
+                )}
+              </View>
             )}
           </ScrollView>
 
@@ -390,11 +368,10 @@ export const HamburgerMenu = ({ isVisible, onClose }: HamburgerMenuProps) => {
                 <Text className="text-indigo-400 text-xs font-semibold underline">Privacy Policy</Text>
               </TouchableOpacity>
               <View
-                className={`px-2.5 py-0.5 rounded-full border ${
-                  isDark
+                className={`px-2.5 py-0.5 rounded-full border ${isDark
                     ? 'bg-slate-800/80 border-slate-700/60'
                     : 'bg-slate-100 border-slate-200'
-                }`}
+                  }`}
               >
                 <Text className="text-purple-500 text-xs font-bold font-mono">v{packageJson.version}</Text>
               </View>

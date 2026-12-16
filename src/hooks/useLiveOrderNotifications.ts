@@ -84,14 +84,20 @@ export const useLiveOrderNotifications = (onPrintBill?: (order: any) => void) =>
 
       toast.success(`Kitchen KOT printed for Table ${tableNo}!`, 'KOT Printed');
 
-      // Update Firestore permanently so this order will not be re-printed on reload/navigation
+      // Update Firestore permanently so this order & its printed items will not be re-printed on reload or subsequent KOTs
       if (orderId && tenant?.id && activeLocationId) {
+        const { useOrderStore } = require('../store/order.store');
+        const matchedOrder = (useOrderStore.getState().orders || []).find((o: any) => o.id === orderId);
+        const updatedItems = Array.isArray(matchedOrder?.items)
+          ? matchedOrder.items.map((it: any) => ({ ...it, sentQty: Number(it.qty || 1), sentToKitchen: true }))
+          : undefined;
         DBServices.updateOrder(
           orderId,
           {
             kotPrinted: true,
             hasNewQRItems: false,
             kotPrintedAt: new Date(),
+            ...(updatedItems ? { items: updatedItems } : {}),
           },
           tenant.id,
           activeLocationId
@@ -121,7 +127,6 @@ export const useLiveOrderNotifications = (onPrintBill?: (order: any) => void) =>
           .map((it: any) => `${it.itemId || it.name}:${it.qty || 1}:${it.sentQty ?? 0}:${it.variantId || ''}:${it.note || ''}`)
           .join('|');
         if (syncedOrderSignatures.get(order.id) !== sig) {
-          syncedOrderSignatures.set(order.id, sig);
           const { useCartStore } = require('../store/cart.store');
           const tableNum = Number(order.tableNo);
           const formatted = orderItems.map((it: any, idx: number) => ({
@@ -137,6 +142,7 @@ export const useLiveOrderNotifications = (onPrintBill?: (order: any) => void) =>
             note: it.note || '',
           }));
           useCartStore.getState().syncRunningOrderItems(tableNum, formatted);
+          syncedOrderSignatures.set(order.id, sig);
         }
       } catch (syncErr) {
         console.warn('Failed to sync running order items into cart store:', syncErr);
@@ -255,16 +261,16 @@ export const useLiveOrderNotifications = (onPrintBill?: (order: any) => void) =>
     // 2. Fallback 20s polling ONLY on Web (prevents competing polling storms under peak load)
     const pollInterval = Platform.OS === 'web'
       ? setInterval(async () => {
-          try {
-            const snap = await getDocs(q);
-            snap.forEach((d) => {
-              const ord = { id: d.id, ...d.data() } as any;
-              if (ord.kotPrinted !== true || ord.hasNewQRItems === true) {
-                processIncomingOrder(ord);
-              }
-            });
-          } catch (_) { }
-        }, 20000)
+        try {
+          const snap = await getDocs(q);
+          snap.forEach((d) => {
+            const ord = { id: d.id, ...d.data() } as any;
+            if (ord.kotPrinted !== true || ord.hasNewQRItems === true) {
+              processIncomingOrder(ord);
+            }
+          });
+        } catch (_) { }
+      }, 20000)
       : null;
 
     // 3. Immediate check whenever user switches back to or focuses the POS app

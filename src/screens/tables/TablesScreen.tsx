@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import {
   ArrowLeft,
   Bike,
@@ -139,6 +139,15 @@ export const TablesScreen: React.FC<TablesScreenProps> = ({
       unsubOrders();
     };
   }, [tenant?.id, activeLocationId]);
+
+  // Keep active branch orders subscribed cleanly when returning from Orders History
+  useFocusEffect(
+    useCallback(() => {
+      if (!tenant?.id || !activeLocationId) return;
+      const unsubOrders = subscribeToOrders(activeLocationId);
+      return () => unsubOrders();
+    }, [tenant?.id, activeLocationId, subscribeToOrders])
+  );
 
   const handleRefresh = useCallback(() => {
     setIsRefreshing(true);
